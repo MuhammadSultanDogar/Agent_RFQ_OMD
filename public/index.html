@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OMD RFQ Agent - Title Block Reader</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  body{font-family:system-ui,sans-serif;max-width:900px;margin:32px auto;padding:0 16px;color:#1b1f23}
+  h1{font-size:22px} .drop{border:2px dashed #8a94a0;border-radius:8px;padding:32px;text-align:center;background:#f6f8fa;cursor:pointer}
+  .drop.over{background:#e6f0ff;border-color:#2f6fed} textarea{width:100%;height:60px;margin-top:12px}
+  table{border-collapse:collapse;width:100%;margin-top:16px} th,td{border:1px solid #d0d7de;padding:8px;text-align:left;vertical-align:top}
+  th{background:#f6f8fa;width:160px} .low{color:#b35900;font-weight:600} .none{color:#b00020}
+  .ok{background:#e7f6ec;border:1px solid #34a853;padding:10px;border-radius:6px;margin-top:16px}
+  .bad{background:#fdecea;border:1px solid #d93025;padding:10px;border-radius:6px;margin-top:16px}
+  .muted{color:#57606a;font-size:13px} pre{background:#f6f8fa;padding:10px;overflow:auto;font-size:12px}
+</style>
+</head>
+<body>
+<h1>RFQ Title Block Reader</h1>
+<p class="muted">Drop a PDF. The agent finds the title block and reads company name, job number, and date. Nothing is sent to Ragic.</p>
+<div id="drop" class="drop">Drop PDF here, or click to choose<input id="file" type="file" accept="application/pdf" hidden></div>
+<textarea id="emailText" placeholder="Optional: paste the email text here"></textarea>
+<div id="out"></div>
+<script>
+const $ = (id) => document.getElementById(id), drop = $("drop"), out = $("out");
+drop.onclick = () => $("file").click();
+$("file").onchange = (e) => e.target.files[0] && run(e.target.files[0]);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); run(e.dataTransfer.files[0]); };
+const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+async function run(file) {
+  out.innerHTML = `<p>Reading ${esc(file.name)} ...</p>`;
+  const fd = new FormData(); fd.append("file", file); fd.append("emailText", $("emailText").value);
+  const r = await fetch("/extract", { method: "POST", body: fd });
+  const d = await r.json();
+  if (!r.ok) { out.innerHTML = `<div class="bad">Error: ${esc(d.error)}</div>`; return; }
+  const row = (label, f) => `<tr><th>${label}</th><td>${f.value ? esc(f.value) : '<span class="none">not found</span>'}
+    ${f.value ? `<div class="muted">page ${f.page ?? "?"} · "${esc(f.evidence)}" · <span class="${f.confidence === "low" ? "low" : ""}">${f.confidence}</span></div>` : ""}</td></tr>`;
+  const required = [d.company_name, d.job_number, d.date];
+  const ok = d.title_block_found && required.every((f) => f.value);
+  out.innerHTML = `
+    <div class="${ok ? "ok" : "bad"}">${ok ? "Success: all 3 values found." : "Not complete: a value is missing. A rep must check this PDF."}</div>
+    <table>
+      ${row("Company name", d.company_name)}${row("Job number", d.job_number)}${row("Date", d.date)}${row("Job name", d.job_name)}
+      <tr><th>Title block</th><td>${esc(d.title_block_location ?? "not found")}</td></tr>
+      <tr><th>Other companies</th><td>${d.other_companies.map((c) => `${esc(c.name)} <span class="muted">(${c.role})</span>`).join("<br>") || "-"}</td></tr>
+      <tr><th>Other dates</th><td>${d.other_dates.map((x) => `${esc(x.label)}: ${esc(x.value)}`).join("<br>") || "-"}</td></tr>
+      <tr><th>Warnings</th><td>${d.warnings.map(esc).join("<br>") || "-"}</td></tr>
+    </table>
+    <p class="muted">${d.ms} ms · pages sent: ${d._meta?.pages_sent ?? "?"} of ${d._meta?.pages_total ?? "?"} · model: ${esc(d._meta?.model)}</p>
+    <details><summary>Raw JSON</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details>`;
+}
+</script>
+</body>
+</html>
