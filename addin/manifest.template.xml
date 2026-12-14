@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Outlook add-in manifest TEMPLATE (add-in only manifest, XML).
+  Do not edit a generated copy. Edit this file, then regenerate:
+      node tools/make_addin_manifest.js
+  {{BASE_URL}} is replaced with PUBLIC_BASE_URL (the one config value). Nothing else in this file is an address.
+
+  Rules for changes:
+  - <Id> never changes after the first deployment. It is how Microsoft 365 knows this is the same add-in.
+  - Raise <Version> every time this file changes. Admin center updates need a higher version.
+-->
+<OfficeApp
+  xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+  xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides"
+  xsi:type="MailApp">
+
+  <Id>E45D38DE-98AB-4D6C-92CC-2AF4B76B296F</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>O'Donnell Metal Deck</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="OMD RFQ Agent"/>
+  <Description DefaultValue="Reads the open RFQ email and its PDF. Shows the Ragic job fields in a side panel."/>
+  <IconUrl DefaultValue="{{BASE_URL}}/addin/icon-64.png"/>
+  <HighResolutionIconUrl DefaultValue="{{BASE_URL}}/addin/icon-128.png"/>
+  <SupportUrl DefaultValue="{{BASE_URL}}/addin/help.html"/>
+
+  <Hosts>
+    <Host Name="Mailbox"/>
+  </Hosts>
+
+  <Requirements>
+    <Sets DefaultMinVersion="1.8">
+      <Set Name="Mailbox"/>
+    </Sets>
+  </Requirements>
+
+  <!-- Base schema. Required by the XML format. VersionOverrides below is what current Outlook clients use. -->
+  <FormSettings>
+    <Form xsi:type="ItemRead">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="{{BASE_URL}}/addin/taskpane.html"/>
+        <RequestedHeight>450</RequestedHeight>
+      </DesktopSettings>
+    </Form>
+  </FormSettings>
+  <Permissions>ReadItem</Permissions>
+  <Rule xsi:type="RuleCollection" Mode="Or">
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Read"/>
+  </Rule>
+  <DisableEntityHighlighting>true</DisableEntityHighlighting>
+
+  <!-- VersionOverrides v1.0 is the wrapper. v1.1 inside it adds SupportsPinning and SupportsSharedFolders. -->
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides/1.1" xsi:type="VersionOverridesV1_1">
+      <Description resid="AppDescription"/>
+
+      <Requirements>
+        <bt:Sets DefaultMinVersion="1.8">
+          <bt:Set Name="Mailbox"/>
+        </bt:Sets>
+      </Requirements>
+
+      <Hosts>
+        <Host xsi:type="MailHost">
+          <DesktopFormFactor>
+            <!-- Lets the add-in run on mail opened from a shared mailbox (for example the shared RFQ mailbox). -->
+            <SupportsSharedFolders>true</SupportsSharedFolders>
+
+            <ExtensionPoint xsi:type="MessageReadCommandSurface">
+              <OfficeTab id="TabDefault">
+                <Group id="OmdRfqGroup">
+                  <Label resid="GroupLabel"/>
+                  <Control xsi:type="Button" id="OmdRfqOpenPaneButton">
+                    <Label resid="ButtonLabel"/>
+                    <Supertip>
+                      <Title resid="ButtonLabel"/>
+                      <Description resid="ButtonTip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon16"/>
+                      <bt:Image size="32" resid="Icon32"/>
+                      <bt:Image size="80" resid="Icon80"/>
+                    </Icon>
+                    <Action xsi:type="ShowTaskpane">
+                      <SourceLocation resid="TaskpaneUrl"/>
+                      <!-- Keeps the pane open when the user selects another email. -->
+                      <SupportsPinning>true</SupportsPinning>
+                    </Action>
+                  </Control>
+                </Group>
+              </OfficeTab>
+            </ExtensionPoint>
+          </DesktopFormFactor>
+        </Host>
+      </Hosts>
+
+      <Resources>
+        <bt:Images>
+          <bt:Image id="Icon16" DefaultValue="{{BASE_URL}}/addin/icon-16.png"/>
+          <bt:Image id="Icon32" DefaultValue="{{BASE_URL}}/addin/icon-32.png"/>
+          <bt:Image id="Icon80" DefaultValue="{{BASE_URL}}/addin/icon-80.png"/>
+        </bt:Images>
+        <bt:Urls>
+          <bt:Url id="TaskpaneUrl" DefaultValue="{{BASE_URL}}/addin/taskpane.html"/>
+        </bt:Urls>
+        <bt:ShortStrings>
+          <bt:String id="GroupLabel" DefaultValue="OMD"/>
+          <bt:String id="ButtonLabel" DefaultValue="RFQ Agent"/>
+        </bt:ShortStrings>
+        <bt:LongStrings>
+          <bt:String id="AppDescription" DefaultValue="Reads the open RFQ email and its PDF. Shows the Ragic job fields in a side panel."/>
+          <bt:String id="ButtonTip" DefaultValue="Open the RFQ Agent panel. It reads the selected email and its PDF."/>
+        </bt:LongStrings>
+      </Resources>
+    </VersionOverrides>
+  </VersionOverrides>
+</OfficeApp>

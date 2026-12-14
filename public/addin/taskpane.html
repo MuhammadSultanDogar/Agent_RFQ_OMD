@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OMD RFQ Agent</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="taskpane.css">
+<!-- Office.js must come from Microsoft's CDN. All other files are on this same site (relative paths: no address in the code). -->
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+</head>
+<body>
+<h1>OMD RFQ Agent</h1>
+
+<section id="current" class="card" aria-live="polite">
+  <div class="label">Email selected in Outlook</div>
+  <div id="subject" class="subject">Starting...</div>
+  <div id="sender" class="muted"></div>
+  <div id="stamp" class="muted"></div>
+  <div id="state" class="state"></div>
+</section>
+
+<button id="read" type="button" disabled>Read this email</button>
+<p class="muted small">Press the button to read the email that is selected now. It also refreshes the pane if it did not change by itself.</p>
+
+<div id="notices"></div>
+<div id="result"></div>
+
+<script src="attachments.js"></script>
+<script src="taskpane.js"></script>
+</body>
+</html>

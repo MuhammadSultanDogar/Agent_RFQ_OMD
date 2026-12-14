@@ -3,6 +3,7 @@ import express from "express";
 import multer from "multer";
 import { buildMessage } from "./src/emailParser.js";
 import { processEmail } from "./src/pipeline.js";
+import { registerAddin } from "./src/addin/routes.js";
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 20 } });
@@ -34,6 +35,8 @@ app.post("/process", upload.array("files"), async (req, res) => {
 });
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
+
+registerAddin(app); // Outlook add-in routes (src/addin/routes.js). The task pane files are in public/addin/.
 
 const port = process.env.PORT || 3000;
 app.listen(port, () => console.log(`RFQ agent demo: http://localhost:${port}`));

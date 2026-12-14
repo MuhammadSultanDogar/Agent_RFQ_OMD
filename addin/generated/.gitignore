@@ -1,0 +1,3 @@
+# Generated manifests contain the public address. Make them on demand. Do not commit them.
+*
+!.gitignore
