@@ -5,94 +5,198 @@
 <title>OMD RFQ Agent</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-  body{font-family:system-ui,sans-serif;max-width:1000px;margin:24px auto;padding:0 16px;color:#1b1f23}
-  h1{font-size:22px;margin-bottom:4px} h2{font-size:16px;margin:22px 0 6px}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px 60px;color:#1b1f23}
+  h1{font-size:22px;margin:0 0 4px} h2{font-size:16px;margin:24px 0 6px}
   .muted{color:#57606a;font-size:13px}
-  .drop{border:2px dashed #8a94a0;border-radius:8px;padding:34px;text-align:center;background:#f6f8fa;cursor:pointer}
+
+  /* input panels */
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+  @media (max-width:800px){.grid{grid-template-columns:1fr}}
+  .panel{border:1px solid #d0d7de;border-radius:8px;padding:12px;background:#fff;display:flex;flex-direction:column;min-height:300px}
+  .panel h3{margin:0 0 8px;font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  textarea{flex:1;width:100%;min-height:230px;font:13px ui-monospace,monospace;padding:8px;border:1px solid #d0d7de;border-radius:6px;resize:vertical}
+  .drop{flex:1;min-height:150px;border:2px dashed #8a94a0;border-radius:8px;padding:20px;text-align:center;background:#f6f8fa;cursor:pointer;display:flex;flex-direction:column;justify-content:center}
   .drop.over{background:#e6f0ff;border-color:#2f6fed}
-  textarea{width:100%;height:110px;margin-top:10px;font:13px ui-monospace,monospace;box-sizing:border-box}
-  button{padding:7px 14px;border:1px solid #1f6feb;background:#1f6feb;color:#fff;border-radius:6px;cursor:pointer}
+  ul.files{list-style:none;margin:10px 0 0;padding:0}
+  ul.files li{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;border:1px solid #d0d7de;border-radius:6px;margin-top:4px;font-size:13px}
+  ul.files button{padding:0 8px}
+
+  button{padding:7px 14px;border:1px solid #1f6feb;background:#1f6feb;color:#fff;border-radius:6px;cursor:pointer;font-size:14px}
   button.sec{background:#fff;color:#1f6feb}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .actions{display:flex;align-items:center;gap:12px;margin-top:14px}
+  #go{padding:10px 34px;font-size:16px;font-weight:600}
+  .hint{color:#a40e26;font-size:12px;margin-top:6px}
+
+  /* results */
   table{border-collapse:collapse;width:100%} th,td{border:1px solid #d0d7de;padding:6px 8px;text-align:left;vertical-align:top;font-size:14px}
-  th{background:#f6f8fa;width:190px;font-weight:600} td.v{white-space:pre-wrap;word-break:break-word;cursor:copy}
+  th{background:#f6f8fa;width:210px;font-weight:600} td.v{white-space:pre-wrap;word-break:break-word;cursor:copy}
   .note{color:#57606a;font-size:12px;margin-top:2px}
   .b{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;margin-left:6px;vertical-align:middle;white-space:nowrap}
   .b.stated{background:#ddf4e4;color:#116329} .b.pdf{background:#ddf0ff;color:#0550ae} .b.rule{background:#eee;color:#444}
   .b.inferred{background:#fff3cd;color:#7a5200} .b.blank{background:#fde7e9;color:#a40e26}
-  .banner{padding:12px;border-radius:6px;margin:14px 0;border:1px solid #b6c2ce;background:#f0f6ff}
-  .warn{background:#fff8e1;border:1px solid #f0c36d;padding:8px 12px;border-radius:6px;margin:10px 0}
-  .warn li{margin:3px 0} .err{background:#fdecea;border:1px solid #d93025;padding:10px;border-radius:6px;margin-top:14px}
+  .banner{padding:12px;border-radius:6px;margin:18px 0 10px;border:1px solid #b6c2ce;background:#f0f6ff}
+  .banner .big{font-size:18px}
+  .warn{background:#fff8e1;border:1px solid #f0c36d;padding:10px 14px;border-radius:6px;margin:24px 0 0}
+  .warn.none{background:#e7f6ec;border-color:#34a853}
+  .warn li{margin:4px 0}
+  .err{background:#fdecea;border:1px solid #d93025;padding:10px;border-radius:6px;margin-top:14px}
+  .sum{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media (max-width:800px){.sum{grid-template-columns:1fr}}
+  .sum div{border:1px solid #d0d7de;border-radius:6px;padding:8px 10px;font-size:13px}
+  .sum b{display:block;margin-bottom:4px}
+  .sum p{margin:2px 0}
   pre{background:#f6f8fa;padding:10px;overflow:auto;font-size:12px}
   .legend span{margin-right:10px}
 </style>
 </head>
 <body>
 <h1>OMD RFQ Agent</h1>
-<p class="muted">Drag the customer RFQ email here. The agent reads it with the OMD rules and shows the Ragic fields. Nothing is sent to Ragic.</p>
+<p class="muted">Paste the customer RFQ email on the left. Add the PDF on the right. Press <b>Read</b>. The agent shows the Ragic fields using the OMD rules. Nothing is sent to Ragic.</p>
 
-<div id="drop" class="drop">
-  <b>Drag the email here</b> (.eml or .msg). You can also drop PDFs.<br>
-  <span class="muted">Click to choose files. In Outlook: drag the email to your Desktop first, then drag the file here.</span>
-  <input id="file" type="file" multiple accept=".eml,.msg,.pdf,.xlsx,.xls,.docx,.doc,.png,.jpg,.jpeg,.txt" hidden>
+<div class="grid">
+  <div class="panel">
+    <h3>1. Email text <button id="paste" class="sec" type="button">Paste from clipboard</button></h3>
+    <textarea id="text" placeholder="Paste the forwarded email here. Include the From / Subject lines and the signature."></textarea>
+    <div id="pasteHint" class="hint" hidden></div>
+  </div>
+  <div class="panel">
+    <h3>2. PDF files <span class="muted" id="count"></span></h3>
+    <div id="drop" class="drop">
+      <b>Drop the PDF here</b>
+      <span class="muted">or click to choose. The title block gives the Job Name.</span>
+      <input id="file" type="file" multiple accept=".pdf,.eml,.msg,.xlsx,.xls,.docx,.doc,.png,.jpg,.jpeg,.txt" hidden>
+    </div>
+    <ul id="files" class="files"></ul>
+  </div>
 </div>
-<details><summary class="muted">No email file? Paste the email text instead</summary>
-  <textarea id="text" placeholder="Paste the forwarded email here, with the From / Subject lines."></textarea>
-  <p><button id="go">Read pasted text</button></p>
-</details>
+
+<div class="actions">
+  <button id="go" type="button" disabled>Read</button>
+  <button id="clear" class="sec" type="button">Clear all</button>
+  <span id="status" class="muted"></span>
+</div>
+
 <div id="out"></div>
 
 <script>
 const $ = (id) => document.getElementById(id), out = $("out"), drop = $("drop");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let files = [];
+const isPdf = (f) => /\.pdf$/i.test(f.name);
+
+// ---------- input panels ----------
+function refresh() {
+  $("files").innerHTML = files.map((f, i) => `<li><span>${esc(f.name)} <span class="muted">${isPdf(f) ? "" : /\.(eml|msg)$/i.test(f.name) ? "(email file)" : "(kept as attachment, not read)"}</span></span><button class="sec" data-i="${i}" title="Remove">&times;</button></li>`).join("");
+  $("files").querySelectorAll("button").forEach((b) => b.onclick = () => { files.splice(+b.dataset.i, 1); refresh(); });
+  const n = files.filter(isPdf).length;
+  $("count").textContent = n ? `${n} PDF${n > 1 ? "s" : ""}` : "";
+  $("go").disabled = !$("text").value.trim() && !files.length;
+}
+function addFiles(list) {
+  for (const f of list) if (!files.some((x) => x.name === f.name && x.size === f.size)) files.push(f);
+  refresh();
+}
+$("text").oninput = refresh;
 drop.onclick = () => $("file").click();
-$("file").onchange = (e) => e.target.files.length && run([...e.target.files], "");
+$("file").onchange = (e) => { addFiles([...e.target.files]); e.target.value = ""; };
 drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); const f = [...e.dataTransfer.files]; if (f.length) run(f, ""); else out.innerHTML = `<div class="err">The browser got no file from that drag. Save the email to your Desktop (.msg or .eml), then drag that file here. Or paste the text below.</div>`; };
-$("go").onclick = () => run([], $("text").value);
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles([...e.dataTransfer.files]); };
 // Stop the browser from opening a file dropped outside the box
 addEventListener("dragover", (e) => e.preventDefault()); addEventListener("drop", (e) => e.preventDefault());
 
-async function run(files, text) {
-  out.innerHTML = `<p>Reading ${files.map((f) => esc(f.name)).join(", ") || "pasted text"} ...</p>`;
+$("paste").onclick = async () => {
+  const hint = $("pasteHint"); hint.hidden = true;
+  try {
+    const t = await navigator.clipboard.readText();
+    if (!t.trim()) { hint.textContent = "The clipboard is empty."; hint.hidden = false; return; }
+    $("text").value = t; refresh();
+  } catch {
+    hint.textContent = "The browser did not allow clipboard access. Click in the box and press Cmd+V (Ctrl+V on Windows).";
+    hint.hidden = false; $("text").focus();
+  }
+};
+$("clear").onclick = () => { $("text").value = ""; files = []; out.innerHTML = ""; $("status").textContent = ""; $("pasteHint").hidden = true; refresh(); };
+
+// ---------- read ----------
+$("go").onclick = async () => {
   const fd = new FormData();
   files.forEach((f) => fd.append("files", f, f.name));
-  fd.append("text", text);
-  let d;
-  try { const r = await fetch("/process", { method: "POST", body: fd }); d = await r.json(); if (!r.ok) throw new Error(d.error); }
-  catch (e) { out.innerHTML = `<div class="err">Error: ${esc(e.message)}</div>`; return; }
-  render(d);
-}
+  fd.append("text", $("text").value);
+  $("go").disabled = true; $("status").textContent = "Reading ...";
+  out.innerHTML = "";
+  try {
+    const r = await fetch("/process", { method: "POST", body: fd });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    render(d);
+    $("status").textContent = "Done.";
+  } catch (e) {
+    out.innerHTML = `<div class="err">Error: ${esc(e.message)}</div>`;
+    $("status").textContent = "";
+  } finally { refresh(); }
+};
 
-const badge = (s) => `<span class="b ${s}">${{ stated: "customer stated", pdf: "PDF title block", rule: "OMD rule", inferred: "inferred", blank: "blank" }[s]}</span>`;
+// ---------- results ----------
+const LABEL = { stated: "customer stated", pdf: "PDF title block", rule: "OMD rule", inferred: "inferred", blank: "blank" };
+const badge = (s) => `<span class="b ${s}">${LABEL[s]}</span>`;
 const rows = (list) => list.map((r) => `<tr><th>${esc(r.field)}</th><td class="v" title="Click to copy" data-v="${esc(r.value)}">${r.value ? esc(r.value) : '<span class="muted">(blank)</span>'}${badge(r.source)}${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}</td></tr>`).join("");
+
+// Spec Section 7: fields the customer stated, fields the agent inferred, fields left blank, suggested Building Type.
+function summary(d) {
+  const all = [...d.job, ...d.contact];
+  const line = (r) => `<p>${esc(r.field)}${r.value ? `: <b>${esc(r.value.length > 70 ? r.value.slice(0, 70) + "…" : r.value)}</b>` : ""}</p>`;
+  const group = (title, pick) => { const l = all.filter(pick); return `<div><b>${title} (${l.length})</b>${l.map(line).join("") || '<span class="muted">none</span>'}</div>`; };
+  const bt = (d.job.find((r) => r.field === "Building Type")?.note || "").match(/Suggested:\s*(.+)$/);
+  return `<div class="sum">
+    ${group("Fields the customer stated", (r) => r.source === "stated" || r.source === "pdf")}
+    ${group("Fields the agent inferred", (r) => r.source === "inferred")}
+    ${group("Fields set by OMD rules", (r) => r.source === "rule")}
+    ${group("Fields left blank", (r) => r.source === "blank")}
+  </div>${bt ? `<p>Suggested Building Type: <b>${esc(bt[1])}</b> <span class="muted">(left blank in the record)</span></p>` : ""}`;
+}
 
 function render(d) {
   const ev = d.order_basis.evidence || {};
   const basis = [["Sheets or pieces", d.order_basis.sheets_or_pieces, ev.sheets_or_pieces], ["Square feet or squares", d.order_basis.square_feet_or_squares, ev.square_feet_or_squares],
     ["Joist asked", d.order_basis.joist, ev.joist], ["Plans attached (PDF title block found)", d.order_basis.plans_attached, ""]]
     .map(([k, v, q]) => `${esc(k)}: <b>${v ? "yes" : "no"}</b>${q ? ` <span class="muted">"${esc(q)}"</span>` : ""}`).join("<br>");
-  const pdf = d.pdf.tried.length ? d.pdf.tried.map((t) => t.error ? `<tr><th>${esc(t.file)}</th><td>Error: ${esc(t.error)}</td></tr>` :
-    `<tr><th>${esc(t.file)}</th><td>${t.titleBlockFound ? "Title block found" + (t.location ? ` (${esc(t.location)})` : "") : "No title block found"}<br>Job name: <b>${t.jobName ? esc(t.jobName.value) : "(none)"}</b>
-     ${t.jobName ? `<span class="muted">page ${t.jobName.page ?? "?"} · "${esc(t.jobName.evidence)}" · ${t.jobName.confidence}</span>` : ""}
-     ${d.pdf.used === t.file ? badge("pdf") : ""}</td></tr>`).join("") : `<tr><td>No PDF in this email.</td></tr>`;
+
+  const jobRow = d.job.find((r) => r.field === "Job Name");
+  const pdf = d.pdf.tried.length ? d.pdf.tried.map((t) => {
+    if (t.error) return `<tr><th>${esc(t.file)}</th><td>Error: ${esc(t.error)}</td></tr>`;
+    const unused = t.jobName && jobRow && jobRow.source !== "pdf"
+      ? `<div class="note">Not used. For ${esc(d.order_type)}, the Job Name comes from the subject, the street address, or the material (spec Section 5).</div>` : "";
+    return `<tr><th>${esc(t.file)}</th><td>${t.titleBlockFound ? "Title block found" + (t.location ? ` (${esc(t.location)})` : "") : "No title block found"}<br>
+      Job name: <b>${t.jobName ? esc(t.jobName.value) : "(none)"}</b>
+      ${t.jobName ? `<span class="muted">page ${t.jobName.page ?? "?"} · "${esc(t.jobName.evidence)}" · ${t.jobName.confidence}</span>` : ""}
+      ${d.pdf.used === t.file && jobRow?.source === "pdf" ? badge("pdf") : ""}${unused}</td></tr>`;
+  }).join("") : `<tr><td>No PDF was added.</td></tr>`;
+
   const u = [d.usage.facts, ...d.usage.pdfs].filter(Boolean);
+  const w = d.warnings;
   out.innerHTML = `
-    <div class="banner"><b>${esc(d.order_type)}</b> <span class="muted">· ${esc(d.order_reason)}</span><br>
-      <span class="muted">${basis}</span></div>
+    <div class="banner"><span class="big"><b>${esc(d.order_type)}</b></span> <span class="muted">· ${esc(d.order_reason)}</span><br>
+      <span class="muted">${basis}</span>
+      ${w.length ? `<br><a href="#warnings">${w.length} thing${w.length > 1 ? "s" : ""} to check (at the end)</a>` : ""}</div>
     <p>Sales rep: <b>${esc(d.sales_rep?.name || "not found")}</b> <span class="muted">${esc(d.sales_rep?.email || "")}</span> &nbsp;·&nbsp;
        Customer: <b>${esc(d.customer.name || "?")}</b> <span class="muted">${esc(d.customer.email || "no email found")}</span> &nbsp;·&nbsp;
        Subject: <b>${esc(d.subject || "(none)")}</b></p>
-    ${d.warnings.length ? `<div class="warn"><b>Check these:</b><ul>${d.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
     <p class="legend muted">${["stated", "pdf", "rule", "inferred", "blank"].map(badge).join(" ")} · Click a value to copy it.</p>
     <h2>Job record (Ragic Jobs sheet)</h2><table>${rows(d.job)}</table>
     <h2>Company and contact</h2><table>${rows(d.contact)}</table>
-    <h2>PDF title block (job name only)</h2><table>${pdf}</table>
+    <h2>PDF title block (Job Name only)</h2><table>${pdf}</table>
+    <h2>Summary (as in the reply email, spec Section 7)</h2>${summary(d)}
     <h2>Not connected yet</h2><ul class="muted">${d.not_connected.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
     <p class="muted">${d.ms} ms · AI calls: ${u.length} · input tokens: ${u.reduce((a, x) => a + (x.input_tokens || 0), 0)} · output tokens: ${u.reduce((a, x) => a + (x.output_tokens || 0), 0)}</p>
-    <details><summary class="muted">Raw JSON</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details>`;
+    <details><summary class="muted">Raw JSON</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details>
+    <div id="warnings" class="warn ${w.length ? "" : "none"}"><b>Warnings</b>${w.length ? `<ul>${w.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "<br>No warnings."}</div>`;
   out.querySelectorAll("td.v").forEach((td) => td.onclick = () => navigator.clipboard?.writeText(td.dataset.v));
+  out.scrollIntoView({ behavior: "smooth" });
 }
+refresh();
 </script>
 </body>
 </html>

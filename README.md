@@ -11,11 +11,12 @@ npm start                # http://localhost:3000
 npm test                 # offline checks. They never call the API.
 ```
 
-## How the page takes the email
-- Drop an `.eml` or `.msg` file on the box. PDFs and other files can be dropped too.
-- Outlook: drag the email to the Desktop first, then drag the file onto the page. (Dragging straight from Outlook into a browser does not work on every machine.)
-- Or paste the email text in the box.
-- "Forward as attachment" works: the agent opens the customer email inside.
+## How to use the page
+1. Left box: paste the forwarded customer email. Use **Paste from clipboard**, or click in the box and press Cmd+V.
+2. Right box: drop the PDF (or click to choose). The PDF gives the **Job Name** only. The PDF file name is never the Job Name.
+3. Press **Read**. The result shows the Ragic fields in the spec format, then a summary (stated / inferred / rules / blank), and the **warnings at the end**.
+- An `.eml` or `.msg` file can be dropped in the right box instead of pasting. "Forward as attachment" works.
+- The sales rep is the person whose address has `odonnellmetaldeck`.
 
 ## What happens (src/pipeline.js)
 | Step | Who | File |
