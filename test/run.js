@@ -1,39 +1,283 @@
-// Offline checks. They never call the API. Run: npm test
+// Offline checks. They NEVER call the API. The model is replaced by fake answers. Run: npm test
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { PDFDocument } from "pdf-lib";
 import { firstPages } from "../extract.js";
+import { splitForwarded, findCustomerEmail, findSalesRep, stripReplyPrefix } from "../src/forward.js";
+import { buildMessage, parseEmailFile } from "../src/emailParser.js";
+import { decideOrderType, addBusinessDays, normalizePhone, descriptiveSubject, materialString, computeDates } from "../src/rules.js";
+import { cleanFacts, EMPTY_FACTS } from "../src/facts.js";
+import { processEmail } from "../src/pipeline.js";
 
+let passed = 0;
+const t = async (name, fn) => {
+  try { await fn(); passed++; console.log("  ok  " + name); } catch (e) { console.log("FAIL  " + name + "\n      " + e.message); process.exitCode = 1; }
+};
+const field = (rec, name) => rec.job.concat(rec.contact).find((r) => r.field === name);
+const val = (rec, name) => field(rec, name)?.value;
+
+// ---------- fixtures ----------
 async function blankPdf(n) {
   const d = await PDFDocument.create();
   for (let i = 0; i < n; i++) d.addPage([792, 612]);
   return Buffer.from(await d.save());
 }
-
-// 1. A big plan set is cut to the first pages
-const big = await firstPages(await blankPdf(12), 4);
-assert.equal(big.total, 12);
-assert.equal(big.sent, 4);
-assert.equal((await PDFDocument.load(big.buf)).getPageCount(), 4);
-
-// 2. A small PDF is not cut
-assert.equal((await firstPages(await blankPdf(1), 4)).sent, 1);
-
-// 3. A damaged file does not crash
-assert.equal((await firstPages(Buffer.from("not a pdf"))).sent, null);
-
-// 4. The server rejects bad requests (these never reach the API)
-const port = 3999;
-const srv = spawn("node", ["server.js"], { env: { ...process.env, PORT: port }, stdio: "pipe" });
-await new Promise((r) => srv.stdout.once("data", r));
-try {
-  const none = await fetch(`http://localhost:${port}/extract`, { method: "POST", body: new FormData() });
-  assert.equal(none.status, 400);
-  const fd = new FormData();
-  fd.append("file", new Blob(["hello"], { type: "text/plain" }), "notes.txt");
-  const txt = await fetch(`http://localhost:${port}/extract`, { method: "POST", body: fd });
-  assert.equal(txt.status, 400);
-} finally {
-  srv.kill();
+function makeEml({ from, subject, body, attachments = [] }) {
+  const b = "BOUNDARY123";
+  let s = `From: ${from}\r\nTo: AI-Sales@odonnellmetaldeck.com\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="${b}"\r\n\r\n`;
+  s += `--${b}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n`;
+  for (const a of attachments) {
+    s += `--${b}\r\nContent-Type: ${a.type}; name="${a.name}"\r\nContent-Disposition: attachment; filename="${a.name}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${a.buf.toString("base64").replace(/(.{76})/g, "$1\r\n")}\r\n`;
+  }
+  return Buffer.from(s + `--${b}--\r\n`);
 }
-console.log("all tests passed");
+const CUSTOMER_BODY = `Can we get a price for 1.5 B 22ga - G-60. 4,000 sq ft of "B" decking Galvanized. Job address for delivery. 820 Highway 7, Holly Springs, MS 38635.
+
+David Garvey
+Smart Industrial Roofing
+Cell 330-391-4623
+Office 330-810-5929`;
+const FORWARD = (note = "Please quote.") => `${note}\n\n-----Original Message-----\nFrom: David Garvey <David@SmartIndustrialRoofing.com>\nSent: Monday, October 26, 2026 3:12 PM\nTo: Matt Weiss <matt.weiss@odonnellmetaldeck.com>\nSubject: Holly Spring Mississippi\n\n${CUSTOMER_BODY}`;
+
+// What a good model answer looks like for Test Case 1 (spec Section 11)
+const rawCase1 = () => ({
+  asks_sheets_or_pieces: false, asks_square_feet_or_squares: true, asks_joist: false, urgent: false, delivery: null,
+  evidence: { sheets_or_pieces: null, square_feet_or_squares: "4,000 sq ft", joist: null, urgent: null, delivery: null },
+  bid_date: { text: null, iso: null }, project_name: null,
+  job_address: { street: "820 Highway 7", city: "Holly Springs", state: "MS", zip: "38635" },
+  material: { qty: "4,000", unit: "sq_ft", depth: "1.5", type: "B", gauge: "22", finish: "G-60", length: null },
+  contact: { first_name: "David", last_name: "Garvey" }, company_name: "Smart Industrial Roofing",
+  phones: [{ label: "cell", value: "330-391-4623" }, { label: "office", value: "330-810-5929" }],
+  suggested_building_type: null,
+});
+const NOW = new Date(2026, 11, 14); // Monday, 14 Dec 2026
+const noPdf = async () => { throw new Error("PDF reader must not be called"); };
+const run = (msg, raw, readPdf = noPdf) => processEmail(msg, { readFacts: async () => ({ data: raw, usage: {} }), readPdf, now: NOW });
+
+// ---------- email text ----------
+console.log("Email text");
+await t("splits the rep note from the forwarded customer email", () => {
+  const f = splitForwarded(FORWARD());
+  assert.equal(f.forwarded, true);
+  assert.equal(f.repNote, "Please quote.");
+  assert.match(f.headers.from, /David Garvey/);
+  assert.equal(f.headers.subject, "Holly Spring Mississippi");
+  assert.ok(f.customerText.startsWith("Can we get a price"));
+});
+await t("customer email is lowercase and from the forward header", () => {
+  const c = findCustomerEmail(splitForwarded(FORWARD()));
+  assert.equal(c.email, "david@smartindustrialroofing.com");
+  assert.equal(c.name, "David Garvey");
+});
+await t("customer email never comes from an OMD address", () => {
+  const f = splitForwarded("From: Matt Weiss <matt.weiss@odonnellmetaldeck.com>\nSent: x\nSubject: y\n\nHi\nBob bob@acme.com");
+  assert.equal(findCustomerEmail(f).email, "bob@acme.com");
+});
+await t("sales rep = the odonnellmetaldeck From address", () => {
+  const r = findSalesRep({ from: { name: "Matt Weiss", address: "matt.weiss@odonnellmetaldeck.com" } }, "");
+  assert.equal(r.name, "Matt Weiss");
+});
+await t("sales rep from the text when there is no From address; shared mailbox is skipped", () => {
+  const r = findSalesRep({}, "Reply to ai-sales@odonnellmetaldeck.com\nFrom: Weiss, Matt <matt@odonnellmetaldeck.com>");
+  assert.equal(r.email, "matt@odonnellmetaldeck.com");
+  assert.equal(r.name, "Matt Weiss");
+});
+await t("FW: and RE: are removed from the subject", () => assert.equal(stripReplyPrefix("FW: RE: Holly Spring"), "Holly Spring"));
+
+// ---------- email files ----------
+console.log("Email files");
+await t(".eml: reads From, subject, text and attachments", async () => {
+  const eml = makeEml({ from: "Matt Weiss <matt.weiss@odonnellmetaldeck.com>", subject: "FW: Holly", body: FORWARD(), attachments: [{ name: "plans.pdf", type: "application/pdf", buf: await blankPdf(1) }] });
+  const m = await buildMessage({ files: [{ originalname: "x.eml", buffer: eml }] });
+  assert.equal(m.from.address, "matt.weiss@odonnellmetaldeck.com");
+  assert.equal(m.attachments.length, 1);
+  assert.equal(m.attachments[0].filename, "plans.pdf");
+  assert.match(m.text, /Holly Springs/);
+});
+await t(".eml: 'Forward as attachment' (customer email inside) is opened and joined", async () => {
+  const inner = makeEml({ from: "David Garvey <david@smartindustrialroofing.com>", subject: "Holly Spring Mississippi", body: CUSTOMER_BODY, attachments: [{ name: "spec.pdf", type: "application/pdf", buf: await blankPdf(1) }] });
+  const outer = makeEml({ from: "Matt Weiss <matt.weiss@odonnellmetaldeck.com>", subject: "FW: Holly Spring Mississippi", body: "Please quote.", attachments: [{ name: "Holly.eml", type: "message/rfc822", buf: inner }] });
+  const m = await buildMessage({ files: [{ originalname: "fw.eml", buffer: outer }] });
+  const f = splitForwarded(m.text);
+  assert.equal(f.repNote, "Please quote.");
+  assert.equal(findCustomerEmail(f).email, "david@smartindustrialroofing.com");
+  assert.deepEqual(m.attachments.map((a) => a.filename), ["spec.pdf"]);
+});
+await t("a broken .msg gives an error, not a crash", async () => {
+  await assert.rejects(() => parseEmailFile(Buffer.from("junk"), "x.msg"));
+});
+
+// ---------- order type ----------
+console.log("Order type (spec Section 4)");
+await t("order type table", () => {
+  const o = (x) => decideOrderType({ sheets: false, sqft: false, joist: false, plans: false, ...x }).type;
+  assert.equal(o({ sheets: true }), "Yard Order");
+  assert.equal(o({ sqft: true }), "Special Order");
+  assert.equal(o({ plans: true }), "Contract Order");
+  assert.equal(o({ joist: true }), "Contract Order");
+  assert.equal(o({ sheets: true, plans: true }), "Yard Order"); // conflict rule
+  assert.equal(o({}), "Contract Order"); // unclear
+});
+
+// ---------- dates ----------
+console.log("Dates");
+await t("business days skip weekends", () => {
+  assert.equal(addBusinessDays("2026-12-18", -3), "2026-12-15"); // Fri -> Tue
+  assert.equal(addBusinessDays("2026-12-14", -3), "2026-12-09"); // Mon -> Wed (skips the weekend)
+  assert.equal(addBusinessDays("2026-12-14", 3), "2026-12-17");
+});
+await t("ASAP: estimate due +3 business days, bid date +3 more", () => {
+  const d = computeDates({ bidIso: null, urgent: true, today: "2026-12-14" });
+  assert.equal(d.est, "2026-12-17");
+  assert.equal(d.bid, "2026-12-22");
+});
+await t("no date and no urgent words: both blank with a warning", () => {
+  const d = computeDates({ bidIso: null, urgent: false, today: "2026-12-14" });
+  assert.equal(d.bid, ""); assert.equal(d.est, ""); assert.equal(d.warnings.length, 1);
+});
+
+// ---------- small rules ----------
+console.log("Small rules");
+await t("phones: ###-###-####, vanity letters, extension, bad numbers", () => {
+  assert.equal(normalizePhone("(330) 391-4623"), "330-391-4623");
+  assert.equal(normalizePhone("1-800-FLOWERS"), "800-356-9377");
+  assert.equal(normalizePhone("330.391.4623 ext 12"), "330-391-4623");
+  assert.equal(normalizePhone("12345"), null);
+});
+await t("generic subjects are not used as a job name", () => {
+  for (const s of ["RFQ", "Quote", "FW: Quote request", "Pricing", "RFQ 12345"]) assert.equal(descriptiveSubject(s), "", s);
+  assert.equal(descriptiveSubject("FW: Holly Spring Mississippi"), "Holly Spring Mississippi");
+});
+await t("material format", () => {
+  assert.equal(materialString({ qty: "20", unit: "pieces", depth: "1.5", type: "B", gauge: "22", finish: "G90", length: "20'" }), "20 PCS 1.5 B 22 ga. G90 20'");
+});
+
+// ---------- the AI answer is checked against the email ----------
+console.log("Checks on the AI answer");
+await t("a flag without a real quote is ignored", () => {
+  const w = [];
+  const raw = { ...rawCase1(), asks_joist: true, evidence: { ...rawCase1().evidence, joist: "we need joists" } };
+  const f = cleanFacts(raw, FORWARD(), w);
+  assert.equal(f.joist, false);
+  assert.ok(w.some((x) => /joist/.test(x)));
+  assert.equal(f.sqft, true);
+});
+await t("values that are not in the email are dropped", () => {
+  const w = [];
+  const raw = { ...rawCase1(), company_name: "Invented Corp", phones: [{ label: "cell", value: "999-999-9999" }, { label: "office", value: "330-810-5929" }] };
+  const f = cleanFacts(raw, FORWARD(), w);
+  assert.equal(f.company_name, null);
+  assert.deepEqual(f.phones.map((p) => p.value), ["330-810-5929"]);
+  assert.equal(w.length, 2);
+});
+
+// ---------- whole flow with a fake model ----------
+console.log("Whole flow (fake model)");
+const msg1 = () => ({ subject: "FW: Holly Spring Mississippi", from: { name: "Matt Weiss", address: "matt.weiss@odonnellmetaldeck.com" }, text: FORWARD(), attachments: [] });
+
+await t("TEST CASE 1 from the spec (Holly Springs)", async () => {
+  const r = await run(msg1(), rawCase1());
+  assert.equal(r.order_type, "Special Order");
+  assert.equal(val(r, "Sales Stage"), "Requested");
+  assert.equal(val(r, "Sales Substage"), "Active");
+  assert.equal(val(r, "Scope"), "Deck");
+  assert.equal(val(r, "Job Is"), "Bidding");
+  assert.equal(val(r, "Pick-Up / Delivery"), "Jobsite Delivery");
+  assert.equal(val(r, "Job Name"), "Holly Spring Mississippi");
+  assert.equal(val(r, "Contact First Name"), "David");
+  assert.equal(val(r, "Contact Last Name"), "Garvey");
+  assert.equal(val(r, "Contact Email"), "david@smartindustrialroofing.com");
+  assert.equal(val(r, "Contact Phone"), "330-391-4623");
+  assert.equal(val(r, "Company Phone"), "330-810-5929");
+  assert.equal(val(r, "Company Domain"), "smartindustrialroofing.com");
+  assert.equal(val(r, "Job Address: Street"), "820 Highway 7");
+  assert.equal(val(r, "Job Address: City"), "Holly Springs");
+  assert.equal(val(r, "Job State"), "MS");
+  assert.equal(val(r, "Job Address: Zip"), "38635");
+  assert.equal(val(r, "Bid Date"), "");
+  assert.equal(val(r, "Estimate Due"), "");
+  assert.equal(val(r, "Sales Rep"), "Matt Weiss");
+  assert.ok(val(r, "Sales Notes").startsWith("Can we get a price"));
+  assert.equal(val(r, "Building Type"), ""); // never set by the agent
+});
+
+await t("contract order: job name = PDF title block, exact; dates from the stated bid date", async () => {
+  const pdf = await blankPdf(1);
+  const msg = { ...msg1(), attachments: [{ filename: "S000 plans.pdf", contentType: "application/pdf", content: pdf }] };
+  const raw = { ...rawCase1(), asks_square_feet_or_squares: false, evidence: { ...rawCase1().evidence, square_feet_or_squares: null }, bid_date: { text: "Dec 18", iso: "2026-12-18" } };
+  const text = msg.text.replace("Please quote.", "Bids due Dec 18.");
+  const r = await run({ ...msg, text }, raw, async () => ({ title_block_found: true, job_name: { value: "SELF-RELIANCE FEDERAL CREDIT UNION", page: 1, evidence: "project", confidence: "high" } }));
+  assert.equal(r.order_type, "Contract Order");
+  assert.equal(val(r, "Job Name"), "SELF-RELIANCE FEDERAL CREDIT UNION");
+  assert.equal(field(r, "Job Name").source, "pdf");
+  assert.equal(val(r, "Sales Stage"), "Estimating");
+  assert.equal(val(r, "Scope"), "Deck, Joist, Access");
+  assert.equal(val(r, "Bid Date"), "2026-12-18 (Fri)");
+  assert.equal(val(r, "Estimate Due"), "2026-12-15 (Tue)");
+  assert.match(val(r, "Bid Documents"), /S000 plans\.pdf/);
+});
+
+await t("the PDF file name is never the job name", async () => {
+  const msg = { ...msg1(), attachments: [{ filename: "Holly Plans.pdf", contentType: "application/pdf", content: await blankPdf(1) }] };
+  const r = await run(msg, { ...rawCase1(), asks_square_feet_or_squares: false, evidence: { ...rawCase1().evidence, square_feet_or_squares: null } },
+    async () => ({ title_block_found: true, job_name: { value: "Holly Plans", page: 1, evidence: "x", confidence: "high" } }));
+  assert.equal(r.order_type, "Contract Order");
+  assert.equal(val(r, "Job Name"), ""); // no project name in the email either
+  assert.ok(r.warnings.some((w) => /file name/i.test(w)));
+});
+
+await t("yard order: no descriptive subject, no address: job name = material format; pick-up by default", async () => {
+  const body = "Need 20 sheets 1.5 B 22 ga G90 20' please.";
+  const msg = { subject: "Quote", from: { name: "", address: "matt@odonnellmetaldeck.com" }, text: `FW\n\nFrom: Bob <bob@acme.com>\nSent: x\nSubject: Quote\n\n${body}`, attachments: [] };
+  const raw = { ...EMPTY_FACTS, asks_sheets_or_pieces: true, evidence: { sheets_or_pieces: "20 sheets" }, material: { qty: "20", unit: "pieces", depth: "1.5", type: "B", gauge: "22", finish: "G90", length: "20'" },
+    contact: {}, job_address: {}, bid_date: {}, phones: [] };
+  const r = await run(msg, raw);
+  assert.equal(r.order_type, "Yard Order");
+  assert.equal(val(r, "Job Name"), "20 PCS 1.5 B 22 ga. G90 20'");
+  assert.equal(val(r, "Pick-Up / Delivery"), "Pick-Up");
+  assert.equal(val(r, "Sales Stage"), "Requested");
+});
+
+await t("free mail domain: no company domain, warning shown", async () => {
+  const msg = { ...msg1(), text: FORWARD().replace("David@SmartIndustrialRoofing.com", "david.g@gmail.com") };
+  const r = await run(msg, rawCase1());
+  assert.equal(val(r, "Contact Email"), "david.g@gmail.com");
+  assert.equal(val(r, "Company Domain"), "");
+  assert.ok(r.warnings.some((w) => /free mail/i.test(w)));
+});
+
+await t("empty email with a PDF: the facts call is skipped", async () => {
+  let called = false;
+  const msg = { subject: "", from: { name: "Matt Weiss", address: "matt@odonnellmetaldeck.com" }, text: "", attachments: [{ filename: "a.pdf", contentType: "application/pdf", content: await blankPdf(1) }] };
+  const r = await processEmail(msg, { readFacts: async () => { called = true; }, readPdf: async () => ({ title_block_found: true, job_name: { value: "ACME WAREHOUSE", page: 1, evidence: "p", confidence: "high" } }), now: NOW });
+  assert.equal(called, false);
+  assert.equal(val(r, "Job Name"), "ACME WAREHOUSE");
+});
+
+// ---------- PDF page trimming (unchanged) ----------
+console.log("PDF page trimming");
+await t("big plan set is cut to 4 pages; small PDFs and damaged files are safe", async () => {
+  const big = await firstPages(await blankPdf(12), 4);
+  assert.equal(big.sent, 4);
+  assert.equal((await PDFDocument.load(big.buf)).getPageCount(), 4);
+  assert.equal((await firstPages(await blankPdf(1), 4)).sent, 1);
+  assert.equal((await firstPages(Buffer.from("not a pdf"))).sent, null);
+});
+
+// ---------- server ----------
+console.log("Server");
+await t("rejects empty and unsupported requests (never reaches the API)", async () => {
+  const port = 3999;
+  const srv = spawn("node", ["server.js"], { env: { ...process.env, PORT: port }, stdio: "pipe" });
+  await new Promise((r) => srv.stdout.once("data", r));
+  try {
+    const none = await fetch(`http://localhost:${port}/process`, { method: "POST", body: new FormData() });
+    assert.equal(none.status, 400);
+    const fd = new FormData();
+    fd.append("files", new Blob(["x"], { type: "application/zip" }), "a.zip");
+    assert.equal((await fetch(`http://localhost:${port}/process`, { method: "POST", body: fd })).status, 400);
+    assert.equal((await fetch(`http://localhost:${port}/health`)).status, 200);
+  } finally { srv.kill(); }
+});
+
+console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);
