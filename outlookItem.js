@@ -30,8 +30,8 @@ function fileName(value) {
 }
 
 /**
- * Map one Outlook add-in request onto the same input extractRfq already uses.
- * Nothing is stored. The next request cannot see this one.
+ * Map one Outlook add-in request onto the email and PDF buffers the tool already uses.
+ * This function does not store anything. storedOutlookItem turns the result into the paste text.
  */
 export function fromOutlookItem(input) {
   const source = input && typeof input === "object" && !Array.isArray(input) ? input : {};
@@ -87,4 +87,27 @@ export function fromOutlookItem(input) {
   if (!pdfs.length) warnings.unshift("No PDF was attached.");
   else if (pdfs.length > 1) warnings.unshift(`This email has ${pdfs.length} PDFs.`);
   return { email, pdfs, otherAttachments: other, unread: [], warnings };
+}
+
+function formatPerson(person) {
+  if (person?.name && person?.email) return `${person.name} <${person.email}>`;
+  return person?.email || person?.name || "";
+}
+
+/** The same words a paste would contain, so the tool page can use its normal extract path. */
+export function storedOutlookItem(input) {
+  const prepared = fromOutlookItem(input);
+  const emailText = [
+    `From: ${formatPerson(prepared.email.from)}`,
+    `To: ${prepared.email.to.map(formatPerson).filter(Boolean).join("; ")}`,
+    `Cc: ${prepared.email.cc.map(formatPerson).filter(Boolean).join("; ")}`,
+    `Sent: ${prepared.email.sent || ""}`,
+    `Subject: ${prepared.email.subject || ""}`,
+    "",
+    prepared.email.body || "",
+  ].join("\n");
+  const dropNote = prepared.warnings
+    .filter((line) => line !== "No PDF was attached." && !/^This email has \d+ PDFs\.$/.test(line))
+    .join("\n");
+  return { emailText, pdfs: prepared.pdfs, dropNote, notices: prepared.warnings };
 }

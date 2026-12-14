@@ -249,6 +249,41 @@ function render(data) {
     <p class="muted">${data.ms} ms · ${esc(data._meta?.model || "")}${pages ? ` · ${pages}` : ""}</p>
     <details><summary>Raw JSON</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre></details>`;
 }
+
+// Outlook opens this page with ?item=<id>. Login, when it is added, belongs in
+// this function, before the stored email is requested. The add-in only opens the URL.
+const storedItemId = new URLSearchParams(location.search).get("item");
+if (storedItemId) loadStoredItem(storedItemId);
+
+async function loadStoredItem(id) {
+  out.innerHTML = `<p>Opening the email from Outlook ...</p>`;
+  let data;
+  try {
+    const res = await fetch(`/items/${encodeURIComponent(id)}`);
+    data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      out.innerHTML = `<div class="bad">${esc(data.error || "This link has expired. In Outlook, select the email and choose Open in tool again.")}</div>`;
+      return;
+    }
+  } catch (err) {
+    out.innerHTML = `<div class="bad">${esc(err.message || "Could not open this email.")}</div>`;
+    return;
+  }
+  let files = [];
+  try {
+    files = (data.pdfs || []).map((pdf) => {
+      const binary = atob(pdf.base64 || "");
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new File([bytes], pdf.name || "attachment.pdf", { type: "application/pdf" });
+    });
+  } catch (err) {
+    out.innerHTML = `<div class="bad">${esc(err.message || "The stored PDF could not be opened.")}</div>`;
+    return;
+  }
+  $("emailText").value = data.emailText || "";
+  run(files, data.dropNote || "", data.emailText || "");
+}
 </script>
 </body>
 </html>

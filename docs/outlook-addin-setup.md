@@ -10,15 +10,21 @@ The manifest is an XML file Outlook reads. It has no extraction logic. It tells 
 
 That page is `addin/taskpane.html`, served by this app on the same host as the rest of the tool. Outlook opens it in a side pane when someone clicks **Read RFQ** on an open message.
 
-The page uses Office.js, which Microsoft hosts, to read the message that is open: subject, sender, recipients, date, body, and attachments. It then sends one HTTPS POST to `/extract/item` on this same host. The server runs the same extraction as a paste or a dropped PDF and returns the fields. The pane shows those fields.
+The page uses Office.js, which Microsoft hosts. While an email is selected, the pane shows that email's subject and sender. It does not extract the fields. The user clicks **Open in tool**. The pane then reads the subject, sender, recipients, date, body, and attachments, and sends one HTTPS POST to `/items` on this same host.
 
-Each click is its own request. The server does not remember the last email, and it does not write a shared file. The result is returned only to the request that sent the email.
+The server stores that email under a random id and returns a URL of the form `https://<host>/?item=<id>`. The URL contains only the id. The pane asks Outlook to open that URL in the default browser. A window opened after the upload is often blocked, so the pane also shows **Open in the browser**. That link is a real click, and it calls the same Outlook browser API.
 
-Inline images, such as a signature logo, are ignored. A cloud link is reported and not read, because Outlook gives the pane a link rather than the file. Another Outlook item attached to the message is reported and not read. A file that is not a PDF is reported and not read. A PDF over 25 MB is reported and not sent. If Outlook cannot hand over a PDF, or the server returns an error, the pane shows that message. An email with no PDF is still read, and the pane says no PDF was attached. Several PDFs are sent together. The reader uses the first three, and the pane says so when there are more.
+The tool page loads `GET /items/<id>`, puts the message in the paste box, attaches the PDFs, and runs the same Read email path the page already uses. Opening the page with no `item` parameter does not load a stored email. Paste and PDF drop are unchanged.
 
-On a work or school mailbox the pane can be pinned. Selecting another email then replaces the result with that email. Pinning is not available on Outlook.com, so on a personal mailbox you open **Read RFQ** again for the next email.
+The id is 32 cryptographically random bytes. A stored email lasts 15 minutes by default (`ITEM_TTL_MINUTES`) and is then deleted. An unknown or expired id shows the same message on the tool page: send the email again from Outlook. The upload is limited to 40 MB by default (`ITEM_MAX_MB`) because it has no login. Each PDF is still capped at 25 MB.
 
-This app has no login. The add-in does not add one. The pane calls the extract endpoint the same way the web page does.
+The store is the memory of the one Node process that accepted the upload. That is safe while this app runs as a single process that stays up for those 15 minutes. It is not safe when the host runs more than one instance, or when it restarts, because the browser can open the page on a process that never received the email. Swap `createMemoryItemStore` in `server.js` for a shared store with the same `put` and `get` methods. Redis is the straightforward swap. A file on disk is not: on a host such as Render the disk is not shared between instances and does not survive a restart.
+
+Inline images, such as a signature logo, are ignored. A cloud link is reported and not read, because Outlook gives the pane a link rather than the file. Another Outlook item attached to the message is reported and not read. A file that is not a PDF is reported and not read. A PDF over 25 MB is reported and not sent. If Outlook cannot hand over a PDF, or the server returns an error, the pane shows that message. An email with no PDF is still sent, and the pane says no PDF was attached. Several PDFs are sent together. The reader uses the first three, and the tool page says so when there are more.
+
+On a work or school mailbox the pane can be pinned. Selecting another email updates the subject and sender and clears the previous link. It does not open the browser until **Open in tool** is clicked again. Pinning is not available on Outlook.com, so on a personal mailbox you open **Read RFQ** again for the next email.
+
+This app has no login. The add-in does not add one. It only opens the URL the server returns. When login is added, require it on the tool page inside `loadStoredItem`, before that page requests the stored email. The add-in does not need to change.
 
 The manifest is the XML add-in-only manifest. That is the file an admin uploads for classic Outlook, new Outlook, Outlook on the web, and Outlook on Mac. The newer unified manifest is not supported in Outlook on Mac yet, and the admin center's add-in upload for this kind of file is the XML manifest.
 
@@ -26,6 +32,7 @@ The manifest is the XML add-in-only manifest. That is the file an admin uploads 
 - [XML manifest](https://learn.microsoft.com/en-us/office/dev/add-ins/develop/xml-manifest-overview)
 - [Pinnable task pane](https://learn.microsoft.com/en-us/office/dev/add-ins/outlook/pinnable-taskpane)
 - [Get an attachment from Outlook](https://learn.microsoft.com/en-us/office/dev/add-ins/outlook/get-attachments-of-an-outlook-item)
+- [Open a browser window from an add-in](https://learn.microsoft.com/en-us/javascript/api/office/office.ui#office-office-ui-openbrowserwindow-member(1))
 
 ## 2. After the tool is deployed
 
@@ -39,7 +46,9 @@ The host must serve this app over HTTPS with a certificate Outlook will trust. A
 
 - `/addin/taskpane.html`
 - `/addin/icon-16.png`, `icon-32.png`, `icon-64.png`, `icon-80.png`, and `icon-128.png`
-- `POST /extract/item`
+- `POST /items` and `GET /items/<id>`
+
+`ITEM_TTL_MINUTES` defaults to 15. `ITEM_MAX_MB` defaults to 40. Set either in the server environment to change them. This launcher does not change the manifest, so an existing install does not need a new upload. Redeploy the web app so the new page and the new routes are the ones Outlook loads. Outlook may keep the old pane script until the pane is closed and opened again.
 
 The user's Outlook also loads Office.js from `https://appsforoffice.microsoft.com`. Their network has to allow that.
 
@@ -65,9 +74,11 @@ Sideload the generated `addin/manifest.xml` from Outlook. Microsoft's current st
 4. Under **Custom Addins**, select **Add a custom add-in**, then **Add from File**. **Add from URL** is no longer available. If you only have a URL, download the file first, then use **Add from File**.
 5. Choose `addin/manifest.xml` and accept the prompts.
 
-The button is **Read RFQ**, in the **OMD RFQ** group, on the ribbon of a message you are reading. Open a message, click it, and the pane should show the fields. Open one with a PDF and one without.
+The button is **Read RFQ**, in the **OMD RFQ** group, on the ribbon of a message you are reading. Open a message and click it. The pane should show the subject and sender, not the extracted fields. Click **Open in tool**. The browser should open the tool page, which shows the fields. If the browser does not open, click **Open in the browser** in the pane. Try one message with a PDF and one without.
 
-On a work or school account, pin the pane and select a different message. The pane should read the new message. On Outlook.com there is no pin. Click **Read RFQ** on the next message.
+On a work or school account, pin the pane and select a different message. The subject and sender should change, and the previous link should disappear. The browser should not open until you click **Open in tool** again. On Outlook.com there is no pin. Click **Read RFQ** on the next message.
+
+Change the id in the page address, or wait until `ITEM_TTL_MINUTES` has passed, and reload. The page should say the link has expired and tell you to send the email again from Outlook. Open the tool with no `item` in the address and confirm paste and PDF drop still work.
 
 A personal Microsoft account can sideload this way. The add-in is tied to the mailbox you were using when you uploaded the file.
 

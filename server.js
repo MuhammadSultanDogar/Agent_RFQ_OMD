@@ -4,7 +4,9 @@ import multer from "multer";
 import { prepareInputs } from "./parseMail.js";
 import { extractRfq } from "./extract.js";
 import { readSelectedOutlookMessage } from "./outlook.js";
-import { fromOutlookItem } from "./outlookItem.js";
+import { storedOutlookItem } from "./outlookItem.js";
+import { createMemoryItemStore } from "./itemStore.js";
+import { publicOrigin } from "./scripts/write-manifest.js";
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * 1024 * 1024 } });
@@ -64,19 +66,55 @@ app.post("/outlook/selected", localOnly, async (req, res) => {
   }
 });
 
-// One request, one reply. The add-in sends the open message and this response
-// goes only to that request. Nothing from it is kept for the next person.
-app.post("/extract/item", express.json({ limit: "40mb" }), async (req, res) => {
-  const t0 = Date.now();
+const itemTtlMs = Math.max(1, Number(process.env.ITEM_TTL_MINUTES || 15)) * 60 * 1000;
+const itemMaxBytes = Math.max(1, Number(process.env.ITEM_MAX_MB || 40)) * 1024 * 1024;
+const items = createMemoryItemStore({ ttlMs: itemTtlMs });
+const itemSweep = setInterval(() => items.purge(), 60 * 1000);
+itemSweep.unref?.();
+const expiredMessage = "This link has expired. In Outlook, select the email and choose Open in tool again.";
+const itemId = /^[A-Za-z0-9_-]{43}$/;
+
+function toolOrigin(req) {
+  if (process.env.PUBLIC_BASE_URL) {
+    try {
+      return publicOrigin(process.env.PUBLIC_BASE_URL);
+    } catch {
+      /* The page that received the upload is the fallback. */
+    }
+  }
+  return `${req.protocol}://${req.get("host")}`;
+}
+
+// The Outlook pane stores the message here and opens /?item=ID in the browser.
+// The page then uses the normal /extract flow. The id is the only thing in the URL.
+app.post("/items", express.json({ limit: `${Math.ceil(itemMaxBytes / (1024 * 1024))}mb` }), async (req, res) => {
   try {
-    const prepared = fromOutlookItem(req.body);
-    const result = await extractRfq(prepared);
-    res.json({ ms: Date.now() - t0, ...result });
+    const stored = storedOutlookItem(req.body);
+    const bytes = Buffer.byteLength(stored.emailText) + stored.pdfs.reduce((sum, pdf) => sum + pdf.buf.length, 0);
+    if (bytes > itemMaxBytes) {
+      return res.status(400).json({ error: "This email is too large for the add-in to send. A PDF over 25 MB has to be dropped on the RFQ page instead." });
+    }
+    const saved = await items.put({
+      emailText: stored.emailText,
+      dropNote: stored.dropNote,
+      pdfs: stored.pdfs.map((pdf) => ({ name: pdf.name, base64: pdf.buf.toString("base64") })),
+    });
+    res.json({
+      url: `${toolOrigin(req)}/?item=${saved.id}`,
+      notices: stored.notices,
+    });
   } catch (e) {
     const code = e.statusCode || 500;
     if (code >= 500) console.error(e);
     res.status(code).json({ error: e.message });
   }
+});
+
+app.get("/items/:id", async (req, res) => {
+  if (!itemId.test(req.params.id)) return res.status(404).json({ error: expiredMessage });
+  const item = await items.get(req.params.id);
+  if (!item) return res.status(404).json({ error: expiredMessage });
+  res.json(item);
 });
 
 app.use((err, _req, res, next) => {

@@ -5,7 +5,8 @@ import { PDFDocument } from "pdf-lib";
 import { firstPages } from "../extract.js";
 import { prepareInputs, parseLoose } from "../parseMail.js";
 import { buildEml } from "../outlook.js";
-import { fromOutlookItem } from "../outlookItem.js";
+import { fromOutlookItem, storedOutlookItem } from "../outlookItem.js";
+import { createMemoryItemStore, newItemId } from "../itemStore.js";
 import { publicOrigin, renderManifest } from "../scripts/write-manifest.js";
 import { addBusinessDays, applyRules, formatPhone, mergeFacts, parseDate } from "../rules.js";
 
@@ -366,6 +367,43 @@ assert.equal(two.pdfs.length, 2);
 assert.match(two.warnings[0], /2 PDFs/);
 assert.equal(item.pdfs.length, 1);
 
+const stored = storedOutlookItem({
+  subject: "Holly Spring Mississippi",
+  from: { name: "David Garvey", email: "David@smartindustrialroofing.com" },
+  to: [{ name: "Matt Weiss", email: "matt.weiss@odonnellmetaldeck.com" }],
+  sent: "2026-10-27T15:22:00.000Z",
+  text: "4,000 sq ft of B deck\n820 Highway 7",
+  notes: ["logo.png is an image inside the message, such as a signature logo, and was ignored."],
+  attachments: [{ name: "plans.pdf", contentType: "application/pdf", base64: pdf.toString("base64") }],
+});
+const loose = parseLoose(stored.emailText);
+assert.equal(loose.subject, "Holly Spring Mississippi");
+assert.equal(loose.from.email, "david@smartindustrialroofing.com");
+assert.match(loose.body, /820 Highway 7/);
+assert.equal(stored.pdfs.length, 1);
+assert.match(stored.dropNote, /signature logo/);
+assert.doesNotMatch(stored.dropNote, /No PDF was attached/);
+
+const firstId = newItemId();
+const secondId = newItemId();
+assert.match(firstId, /^[A-Za-z0-9_-]{43}$/);
+assert.notEqual(firstId, secondId);
+let clock = 1_000_000;
+let issued = 0;
+const store = createMemoryItemStore({
+  ttlMs: 15 * 60 * 1000,
+  now: () => clock,
+  createId: () => `id${String(++issued).padStart(41, "0")}`,
+});
+const kept = await store.put({ emailText: "From: a@b.com\n\nHello" });
+clock += 15 * 60 * 1000;
+assert.equal(await store.get(kept.id), null);
+const fresh = await store.put({ emailText: "still here" });
+assert.equal((await store.get(fresh.id)).emailText, "still here");
+clock += 15 * 60 * 1000 + 1;
+store.purge();
+assert.equal(await store.get(fresh.id), null);
+
 assert.throws(() => publicOrigin("http://rfq.example.com"), /https/);
 assert.throws(() => publicOrigin("https://rfq.example.com/app"), /path/);
 const manifestXml = renderManifest("https://rfq.example.com/");
@@ -403,12 +441,53 @@ try {
   assert.equal(png.status, 400);
   const health = await fetch(`http://localhost:${port}/health`);
   assert.equal(health.status, 200);
-  const emptyItem = await fetch(`http://localhost:${port}/extract/item`, {
+  const gone = await fetch(`http://localhost:${port}/extract/item`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(gone.status, 404);
+  const emptyItem = await fetch(`http://localhost:${port}/items`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: "{}",
   });
   assert.equal(emptyItem.status, 400);
+  const saved = await fetch(`http://localhost:${port}/items`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      subject: "Holly Spring Mississippi",
+      from: { name: "David Garvey", email: "david@smartindustrialroofing.com" },
+      text: "4,000 sq ft of B deck",
+      notes: ["logo.png is an image inside the message, such as a signature logo, and was ignored."],
+      attachments: [{ name: "plans.pdf", contentType: "application/pdf", base64: pdf.toString("base64") }],
+    }),
+  });
+  assert.equal(saved.status, 200);
+  const savedBody = await saved.json();
+  const savedUrl = new URL(savedBody.url);
+  const savedId = savedUrl.searchParams.get("item");
+  assert.match(savedId, /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual([...savedUrl.searchParams.keys()], ["item"]);
+  assert.doesNotMatch(savedBody.url, /Holly|sq ft|plans\.pdf|david@/i);
+  assert.ok(savedBody.notices.some((line) => /signature logo/.test(line)));
+  const loaded = await fetch(`http://localhost:${port}/items/${savedId}`);
+  assert.equal(loaded.status, 200);
+  const loadedBody = await loaded.json();
+  assert.match(loadedBody.emailText, /Subject: Holly Spring Mississippi/);
+  assert.match(loadedBody.emailText, /4,000 sq ft/);
+  assert.equal(loadedBody.pdfs.length, 1);
+  assert.equal(loadedBody.pdfs[0].name, "plans.pdf");
+  assert.equal(Buffer.from(loadedBody.pdfs[0].base64, "base64").equals(pdf), true);
+  assert.match(loadedBody.dropNote, /signature logo/);
+  const missing = await fetch(`http://localhost:${port}/items/${"b".repeat(43)}`);
+  assert.equal(missing.status, 404);
+  const missingBody = await missing.json();
+  assert.match(missingBody.error, /expired/i);
+  assert.match(missingBody.error, /Open in tool/);
+  const shortId = await fetch(`http://localhost:${port}/items/short`);
+  assert.equal(shortId.status, 404);
 } finally {
   srv.kill();
 }

@@ -9,11 +9,11 @@
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="OMD RFQ"/>
   <Description DefaultValue="Read the open email and its PDFs into the RFQ reader."/>
-  <IconUrl DefaultValue="http://localhost:3000/addin/icon-64.png"/>
-  <HighResolutionIconUrl DefaultValue="http://localhost:3000/addin/icon-128.png"/>
-  <SupportUrl DefaultValue="http://localhost:3000/"/>
+  <IconUrl DefaultValue="__PUBLIC_BASE_URL__/addin/icon-64.png"/>
+  <HighResolutionIconUrl DefaultValue="__PUBLIC_BASE_URL__/addin/icon-128.png"/>
+  <SupportUrl DefaultValue="__PUBLIC_BASE_URL__/"/>
   <AppDomains>
-    <AppDomain>http://localhost:3000</AppDomain>
+    <AppDomain>__PUBLIC_BASE_URL__</AppDomain>
   </AppDomains>
   <Hosts>
     <Host Name="Mailbox"/>

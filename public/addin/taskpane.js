@@ -1,8 +1,8 @@
 const statusEl = document.getElementById("status");
 const out = document.getElementById("out");
-const again = document.getElementById("again");
+const openButton = document.getElementById("open");
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
-const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 let ticket = 0;
 
@@ -99,55 +99,99 @@ async function collect(item) {
   };
 }
 
-function render(data) {
-  const pdfs = data.attachments?.pdfs || [];
-  const pdfLine = pdfs.length
-    ? `PDF${pdfs.length === 1 ? "" : "s"} sent with this request: ${pdfs.join(", ")}`
-    : "No PDF was sent with this request.";
-  const rows = (data.rows || []).map((item) => {
-    const notes = item.label === "Sales Notes";
-    const value = item.value
-      ? (notes ? `<div class="notes">${esc(item.value)}</div>` : esc(item.value))
-      : '<span class="blank">blank</span>';
-    return `<tr><th>${esc(item.label)}</th><td>${value}<div class="muted ${esc(item.kind)}">${esc(item.kind)} · ${esc(item.source)}</div></td></tr>`;
-  }).join("");
-  const warnings = (data.warnings || []).map((item) => `<div>${esc(item)}</div>`).join("");
-  out.innerHTML = `
-    <div class="ok">${esc(data.order_type)}. ${esc(data.order_type_reason)}</div>
-    <p class="muted">${esc(pdfLine)}</p>
-    ${warnings ? `<div class="warn">${warnings}</div>` : ""}
-    <table>${rows}</table>`;
+function selectedMessage() {
+  const item = Office.context?.mailbox?.item;
+  if (!item || item.itemType !== Office.MailboxEnums.ItemType.Message) return null;
+  return item;
 }
 
-async function readOpenEmail() {
+function noteBlock(lines) {
+  const html = (lines || []).map((line) => `<div>${esc(line)}</div>`).join("");
+  return html ? `<div class="warn">${html}</div>` : "";
+}
+
+function openExternal(url) {
+  try {
+    if (typeof Office !== "undefined" && Office.context?.ui?.openBrowserWindow) {
+      Office.context.ui.openBrowserWindow(url);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function showLink(url, notices) {
+  out.innerHTML = `
+    ${noteBlock(notices)}
+    <div class="ok">The email is ready. If the browser did not open, use the link below.</div>
+    <p><a id="tool-link" href="${esc(url)}" target="_blank" rel="noopener">Open in the browser</a></p>`;
+  const link = document.getElementById("tool-link");
+  link.addEventListener("click", (event) => {
+    if (openExternal(url)) event.preventDefault();
+  });
+}
+
+async function showSelection() {
   const mine = ++ticket;
-  const item = Office.context?.mailbox?.item;
   out.innerHTML = "";
-  if (!item || item.itemType !== Office.MailboxEnums.ItemType.Message) {
-    statusEl.textContent = "Open an email. This pane reads the message that is selected.";
+  const item = selectedMessage();
+  if (!item) {
+    statusEl.textContent = "Open an email. This pane uses the message that is selected.";
+    openButton.disabled = true;
+    return;
+  }
+  openButton.disabled = false;
+  const subject = typeof item.subject === "string" ? item.subject : await field(item.subject);
+  if (mine !== ticket) return;
+  let sender = "";
+  try {
+    const from = people(await field(item.from))[0];
+    sender = from?.name || from?.email || "";
+  } catch {
+    sender = "";
+  }
+  if (mine !== ticket) return;
+  const title = subject || "(no subject)";
+  statusEl.textContent = sender ? `${title} — ${sender}` : title;
+}
+
+async function openInTool() {
+  const mine = ++ticket;
+  const item = selectedMessage();
+  out.innerHTML = "";
+  if (!item) {
+    statusEl.textContent = "Open an email. This pane uses the message that is selected.";
+    openButton.disabled = true;
     return;
   }
   const subject = typeof item.subject === "string" ? item.subject : "this email";
-  statusEl.textContent = `Reading "${subject}"...`;
+  statusEl.textContent = `Sending "${subject}"...`;
+  openButton.disabled = true;
   try {
     const payload = await collect(item);
     if (mine !== ticket) return;
-    const res = await fetch("/extract/item", {
+    const res = await fetch("/items", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
     if (mine !== ticket) return;
-    if (!res.ok) {
-      out.innerHTML = `<div class="bad">${esc(data.error || "The reader could not finish this email.")}</div>`;
-      statusEl.textContent = subject;
+    const title = payload.subject || subject;
+    const sender = payload.from?.name || payload.from?.email || "";
+    statusEl.textContent = sender ? `${title} — ${sender}` : title;
+    openButton.disabled = false;
+    if (!res.ok || !data.url) {
+      out.innerHTML = `${noteBlock(payload.notes)}<div class="bad">${esc(data.error || "The email could not be sent to the tool.")}</div>`;
       return;
     }
-    statusEl.textContent = subject;
-    render(data);
+    openExternal(data.url);
+    showLink(data.url, data.notices || payload.notes);
   } catch (err) {
     if (mine !== ticket) return;
+    openButton.disabled = false;
     statusEl.textContent = subject;
     out.innerHTML = `<div class="bad">${esc(err.message || "Could not read this email.")}</div>`;
   }
@@ -156,10 +200,10 @@ async function readOpenEmail() {
 Office.onReady((info) => {
   if (!info || info.host !== Office.HostType.Outlook) {
     statusEl.textContent = "Open a message in Outlook and choose Read RFQ on the ribbon.";
-    again.disabled = true;
+    openButton.disabled = true;
     return;
   }
-  again.onclick = () => readOpenEmail();
-  Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, () => readOpenEmail());
-  readOpenEmail();
+  openButton.onclick = () => openInTool();
+  Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, () => showSelection());
+  showSelection();
 });

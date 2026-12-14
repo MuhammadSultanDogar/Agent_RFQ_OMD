@@ -10,20 +10,18 @@
   body{font-family:system-ui,sans-serif;margin:0;padding:12px;color:#1b1f23}
   h1{font-size:18px;margin:0 0 8px}
   button{padding:8px 14px}
-  table{border-collapse:collapse;width:100%;margin-top:12px} th,td{border:1px solid #d0d7de;padding:6px;text-align:left;vertical-align:top}
-  th{background:#f6f8fa;width:120px}
-  .stated{color:#1a7f37} .inferred{color:#9a6700} .blank{color:#b00020}
+  a{color:#2f6fed}
   .ok{background:#e7f6ec;border:1px solid #34a853;padding:8px;border-radius:6px;margin-top:12px}
   .warn{background:#fff8e6;border:1px solid #e6b800;padding:8px;border-radius:6px;margin-top:12px}
   .bad{background:#fdecea;border:1px solid #d93025;padding:8px;border-radius:6px;margin-top:12px}
-  .muted{color:#57606a;font-size:13px} .notes{white-space:pre-wrap;max-height:160px;overflow:auto}
+  .muted{color:#57606a;font-size:13px}
 </style>
 </head>
 <body>
 <h1>Read RFQ</h1>
 <p id="status" class="muted">Waiting for Outlook.</p>
-<p class="muted">Pin this pane with the pin on its title bar. On a work or school account the pin keeps the pane open, and the next email you select is read in place of this one. Outlook.com does not offer that pin, so open Read RFQ again on the next email.</p>
-<button id="again" type="button">Read this email again</button>
+<p class="muted">Pin this pane with the pin on its title bar. On a work or school account the pin keeps the pane open and shows the email you select. Click Open in tool to send that email to the browser. Outlook.com does not offer that pin, so open Read RFQ again on the next email.</p>
+<button id="open" type="button">Open in tool</button>
 <div id="out"></div>
 <script src="/addin/taskpane.js"></script>
 </body>
