@@ -2,55 +2,252 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>OMD RFQ Agent - Title Block Reader</title>
+<title>OMD RFQ Agent</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-  body{font-family:system-ui,sans-serif;max-width:900px;margin:32px auto;padding:0 16px;color:#1b1f23}
-  h1{font-size:22px} .drop{border:2px dashed #8a94a0;border-radius:8px;padding:32px;text-align:center;background:#f6f8fa;cursor:pointer}
-  .drop.over{background:#e6f0ff;border-color:#2f6fed} textarea{width:100%;height:60px;margin-top:12px}
+  body{font-family:system-ui,sans-serif;max-width:960px;margin:32px auto;padding:0 16px;color:#1b1f23}
+  h1{font-size:22px;margin-bottom:8px}
+  .drop{border:2px dashed #8a94a0;border-radius:8px;padding:32px;text-align:center;background:#f6f8fa;cursor:pointer}
+  .drop.over{background:#e6f0ff;border-color:#2f6fed}
+  textarea{width:100%;height:140px;margin-top:12px;font:14px ui-monospace,monospace}
+  button{margin:8px 8px 0 0;padding:8px 14px}
   table{border-collapse:collapse;width:100%;margin-top:16px} th,td{border:1px solid #d0d7de;padding:8px;text-align:left;vertical-align:top}
-  th{background:#f6f8fa;width:160px} .low{color:#b35900;font-weight:600} .none{color:#b00020}
+  th{background:#f6f8fa;width:180px}
+  .section{background:#eef2f6;font-weight:600}
+  .stated{color:#1a7f37} .inferred{color:#9a6700} .blank{color:#b00020}
   .ok{background:#e7f6ec;border:1px solid #34a853;padding:10px;border-radius:6px;margin-top:16px}
+  .warn{background:#fff8e6;border:1px solid #e6b800;padding:10px;border-radius:6px;margin-top:12px}
   .bad{background:#fdecea;border:1px solid #d93025;padding:10px;border-radius:6px;margin-top:16px}
-  .muted{color:#57606a;font-size:13px} pre{background:#f6f8fa;padding:10px;overflow:auto;font-size:12px}
+  .muted{color:#57606a;font-size:13px} .notes{white-space:pre-wrap;max-height:220px;overflow:auto}
+  pre{background:#f6f8fa;padding:10px;overflow:auto;font-size:12px}
 </style>
 </head>
 <body>
-<h1>RFQ Title Block Reader</h1>
-<p class="muted">Drop a PDF. The agent finds the title block and reads company name, job number, and date. Nothing is sent to Ragic.</p>
-<div id="drop" class="drop">Drop PDF here, or click to choose<input id="file" type="file" accept="application/pdf" hidden></div>
-<textarea id="emailText" placeholder="Optional: paste the email text here"></textarea>
+<h1>RFQ reader</h1>
+<p class="muted">New Outlook does not put the message in a drag. Copy it and use Read clipboard, or select it in classic Outlook and use Read selected Outlook message. That second button includes a PDF. Nothing is sent to Ragic.</p>
+<div id="drop" class="drop">Drop an email or a PDF here, or click to choose<input id="file" type="file" accept=".pdf,.eml,.msg,.txt,message/rfc822,application/vnd.ms-outlook,text/plain" multiple hidden></div>
+<textarea id="emailText" placeholder="Or paste the email here, headers and all"></textarea>
+<button id="go" type="button">Read email</button>
+<button id="clip" type="button">Read clipboard</button>
+<button id="outlook" type="button">Read selected Outlook message</button>
 <div id="out"></div>
 <script>
-const $ = (id) => document.getElementById(id), drop = $("drop"), out = $("out");
-drop.onclick = () => $("file").click();
-$("file").onchange = (e) => e.target.files[0] && run(e.target.files[0]);
-drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
-drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); run(e.dataTransfer.files[0]); };
+const $ = (id) => document.getElementById(id);
+const drop = $("drop"), out = $("out");
 const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 
-async function run(file) {
-  out.innerHTML = `<p>Reading ${esc(file.name)} ...</p>`;
-  const fd = new FormData(); fd.append("file", file); fd.append("emailText", $("emailText").value);
-  const r = await fetch("/extract", { method: "POST", body: fd });
-  const d = await r.json();
-  if (!r.ok) { out.innerHTML = `<div class="bad">Error: ${esc(d.error)}</div>`; return; }
-  const row = (label, f) => `<tr><th>${label}</th><td>${f.value ? esc(f.value) : '<span class="none">not found</span>'}
-    ${f.value ? `<div class="muted">page ${f.page ?? "?"} · "${esc(f.evidence)}" · <span class="${f.confidence === "low" ? "low" : ""}">${f.confidence}</span></div>` : ""}</td></tr>`;
-  const required = [d.company_name, d.job_number, d.date];
-  const ok = d.title_block_found && required.every((f) => f.value);
+drop.onclick = () => $("file").click();
+$("file").onchange = (e) => e.target.files.length && run([...e.target.files]);
+$("go").onclick = () => run([...$("file").files]);
+$("clip").onclick = readClipboard;
+$("outlook").onclick = readOutlook;
+
+function allowDrop(e) {
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  drop.classList.add("over");
+}
+document.addEventListener("dragenter", allowDrop);
+document.addEventListener("dragover", allowDrop);
+document.addEventListener("dragleave", (e) => { if (e.target === document.documentElement) drop.classList.remove("over"); });
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  // Read the drag data before the first await. After that, Outlook's data is gone.
+  const captured = captureDrop(e.dataTransfer);
+  handleDrop(captured);
+});
+
+function htmlToText(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  return doc.body?.innerText || "";
+}
+
+function textFromHtml(raw) {
+  const frag = String(raw || "").match(/<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i);
+  let html = frag ? frag[1] : raw;
+  if (!frag) {
+    const start = String(raw || "").match(/StartFragment:(\d+)/);
+    const end = String(raw || "").match(/EndFragment:(\d+)/);
+    if (start && end && Number(end[1]) > Number(start[1])) html = raw.slice(Number(start[1]), Number(end[1]));
+  }
+  return htmlToText(html).trim();
+}
+
+function messageText(strings) {
+  const plain = (strings["text/plain"] || "").trim();
+  const fromHtml = textFromHtml(strings["text/html"] || "");
+  const score = (text) => text ? text.length + (/^from:/im.test(text) ? 10000 : 0) + (/^subject:/im.test(text) ? 5000 : 0) : 0;
+  return score(plain) >= score(fromHtml) ? plain : fromHtml;
+}
+
+// New Outlook drops a pointer, not the message. The JSON has subjects and mailbox ids.
+// It does not include the body or attachments, and those ids cannot be opened without Microsoft Graph.
+function outlookPointer(strings) {
+  for (const [type, value] of Object.entries(strings)) {
+    const raw = String(value || "").trim();
+    const named = /multimaillist|maillistrow/i.test(type);
+    if (!named && !(raw.startsWith("{") && /"subjects"|"latestItemIds"/.test(raw))) continue;
+    let data = null;
+    try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
+    const subjects = []
+      .concat(data?.subjects || [])
+      .concat(data?.subject ? [data.subject] : [])
+      .map((item) => String(item || "").trim())
+      .filter(Boolean);
+    return { type: data?.itemType || type, subjects };
+  }
+  return null;
+}
+
+function captureDrop(dt) {
+  const types = [...(dt.types || [])];
+  const strings = {};
+  for (const type of types) {
+    try { strings[type] = dt.getData(type); } catch { strings[type] = ""; }
+  }
+  const files = [];
+  const handles = [];
+  const seen = new Set();
+  const add = (file) => {
+    if (!file) return;
+    const key = `${file.name}:${file.size}:${file.lastModified}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    files.push(file);
+  };
+  for (const file of dt.files || []) add(file);
+  for (const item of [...(dt.items || [])]) {
+    if (item.kind === "file") {
+      const file = item.getAsFile();
+      if (file) add(file);
+      else if (item.getAsFileSystemHandle) {
+        try { handles.push(item.getAsFileSystemHandle()); } catch { /* Chrome blocks some Outlook handles */ }
+      }
+    } else if (item.kind === "string" && !strings[item.type]) {
+      handles.push(new Promise((resolve) => {
+        try { item.getAsString((value) => resolve({ type: item.type, value })); }
+        catch { resolve(null); }
+      }));
+    }
+  }
+  return { types, strings, files, handles };
+}
+
+async function handleDrop(captured) {
+  out.innerHTML = `<p>Reading the drop ...</p>`;
+  for (const pending of captured.handles) {
+    try {
+      const result = await pending;
+      if (!result) continue;
+      if (result.kind === "file" && result.getFile) {
+        captured.files.push(await result.getFile());
+      } else if (result.type && result.value && !captured.strings[result.type]) {
+        captured.strings[result.type] = result.value;
+      }
+    } catch { /* a blocked Outlook handle should not discard the rest of the drop */ }
+  }
+  const text = messageText(captured.strings);
+  const files = captured.files;
+  const pointer = outlookPointer(captured.strings);
+  if (!files.length && !text && pointer) {
+    const subject = pointer.subjects.length ? ` Subject: ${pointer.subjects.join("; ")}.` : "";
+    out.innerHTML = `<div class="bad">New Outlook did not include the message in this drop.${esc(subject)} The browser only receives the name ${esc(pointer.type)}.</div><p class="muted">Copy the message, then click Read clipboard. For a PDF, select the message in classic Outlook and click Read selected Outlook message. Turn off the New Outlook switch to make a drag include the file.</p>`;
+    return;
+  }
+  if (!files.length && !text) {
+    const formats = captured.types.length ? captured.types.join(", ") : "none";
+    out.innerHTML = `<div class="bad">The drop did not include the message.</div><p class="muted">Copy the message, then click Read clipboard. Formats received: ${esc(formats)}</p>`;
+    return;
+  }
+  const hasBytes = files.some((file) => file.size > 0);
+  if (!hasBytes && text) $("emailText").value = text;
+  const note = !files.length && text
+    ? "The message text was read. A PDF was not included. Select the message in classic Outlook and click Read selected Outlook message to include a PDF."
+    : "";
+  run(files, note, hasBytes ? undefined : (text || undefined));
+}
+
+async function readClipboard() {
+  out.innerHTML = `<p>Reading the clipboard ...</p>`;
+  let html = "";
+  let plain = "";
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      if (item.types.includes("text/html")) html = await (await item.getType("text/html")).text();
+      if (item.types.includes("text/plain")) plain = await (await item.getType("text/plain")).text();
+    }
+  } catch (err) {
+    out.innerHTML = `<div class="bad">The clipboard could not be read. Paste the message into the box, then click Read email.</div><p class="muted">${esc(err.message || "")}</p>`;
+    return;
+  }
+  const text = messageText({ "text/plain": plain, "text/html": html });
+  if (!text) {
+    out.innerHTML = `<div class="bad">The clipboard has no message text. In Outlook, open the message, select the text, copy it, then click Read clipboard again.</div>`;
+    return;
+  }
+  $("emailText").value = text;
+  run([], "Copied text does not include a PDF. Use Read selected Outlook message when the quote has a plan attached.", text);
+}
+
+async function readOutlook() {
+  out.innerHTML = `<p>Reading the selected Outlook message ...</p>`;
+  const res = await fetch("/outlook/selected", { method: "POST" });
+  const data = await res.json();
+  if (!res.ok) { out.innerHTML = `<div class="bad">${esc(data.error)}</div>`; return; }
+  render(data);
+}
+
+async function run(files, note = "", explicitText) {
+  const emailText = explicitText !== undefined ? explicitText : $("emailText").value;
+  if (!files.length && !String(emailText || "").trim()) {
+    out.innerHTML = `<div class="bad">Drop an email or a PDF, or paste the email first.</div>`;
+    return;
+  }
+  const names = [...files].map((file) => file.name || "message.msg");
+  out.innerHTML = `<p>Reading ${esc(names.join(", ") || "pasted email")} ...</p>`;
+  const fd = new FormData();
+  for (const file of files) fd.append("files", file, file.name || "message.msg");
+  fd.append("emailText", emailText || "");
+  if (note) fd.append("dropNote", note);
+  const res = await fetch("/extract", { method: "POST", body: fd });
+  const data = await res.json();
+  if (!res.ok) { out.innerHTML = `<div class="bad">Error: ${esc(data.error)}</div>`; return; }
+  render(data);
+}
+
+function render(data) {
+  const pdfs = data.attachments?.pdfs || [];
+  const pdfLine = pdfs.length ? `PDF read with this email: ${pdfs.join(", ")}` : "No PDF was attached.";
+  const rows = (data.rows || []).map((item) => {
+    const notes = item.label === "Sales Notes";
+    const value = item.value
+      ? (notes ? `<div class="notes">${esc(item.value)}</div>` : esc(item.value))
+      : '<span class="blank">blank</span>';
+    return `<tr><th>${esc(item.label)}</th><td>${value}<div class="muted ${esc(item.kind)}">${esc(item.kind)} · ${esc(item.source)}</div></td></tr>`;
+  }).join("");
+  const blanks = (data.blanks || []).map((item) => `${esc(item.label)}: ${esc(item.reason)}`).join("<br>");
+  const warnings = (data.warnings || []).map((item) => `<div>${esc(item)}</div>`).join("");
+  const pdf = data.pdf || {};
+  const pdfRows = pdfs.length ? `
+    <tr><th class="section" colspan="2">PDF title block</th></tr>
+    <tr><th>Found</th><td>${pdf.found ? esc(pdf.location || "yes") : '<span class="blank">not found</span>'}</td></tr>
+    <tr><th>Company</th><td>${esc(pdf.company_name || "blank")}</td></tr>
+    <tr><th>Job number</th><td>${esc(pdf.job_number || "blank")}</td></tr>
+    <tr><th>Date</th><td>${esc(pdf.date || "blank")}</td></tr>
+    <tr><th>Job name</th><td>${esc(pdf.job_name || "blank")}</td></tr>
+    <tr><th>Address</th><td>${esc([pdf.street, pdf.city, pdf.state, pdf.zip].filter(Boolean).join(", ") || "blank")}</td></tr>
+    <tr><th>Other companies</th><td>${(pdf.other_companies || []).map((c) => `${esc(c.name)} <span class="muted">(${esc(c.role)})</span>`).join("<br>") || "-"}</td></tr>
+    <tr><th>Other dates</th><td>${(pdf.other_dates || []).map((c) => `${esc(c.label)}: ${esc(c.value)}`).join("<br>") || "-"}</td></tr>` : "";
+  const pages = (data._meta?.pdfs || []).map((pdf) => `${esc(pdf.name)}: ${pdf.pages_sent ?? "?"} of ${pdf.pages_total ?? "?"} pages`).join(" · ");
   out.innerHTML = `
-    <div class="${ok ? "ok" : "bad"}">${ok ? "Success: all 3 values found." : "Not complete: a value is missing. A rep must check this PDF."}</div>
-    <table>
-      ${row("Company name", d.company_name)}${row("Job number", d.job_number)}${row("Date", d.date)}${row("Job name", d.job_name)}
-      <tr><th>Title block</th><td>${esc(d.title_block_location ?? "not found")}</td></tr>
-      <tr><th>Other companies</th><td>${d.other_companies.map((c) => `${esc(c.name)} <span class="muted">(${c.role})</span>`).join("<br>") || "-"}</td></tr>
-      <tr><th>Other dates</th><td>${d.other_dates.map((x) => `${esc(x.label)}: ${esc(x.value)}`).join("<br>") || "-"}</td></tr>
-      <tr><th>Warnings</th><td>${d.warnings.map(esc).join("<br>") || "-"}</td></tr>
-    </table>
-    <p class="muted">${d.ms} ms · pages sent: ${d._meta?.pages_sent ?? "?"} of ${d._meta?.pages_total ?? "?"} · model: ${esc(d._meta?.model)}</p>
-    <details><summary>Raw JSON</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details>`;
+    <div class="ok">${esc(data.order_type)}. ${esc(data.order_type_reason)}</div>
+    <p class="muted">${esc(pdfLine)}</p>
+    ${warnings ? `<div class="warn">${warnings}</div>` : ""}
+    <table>${rows}${blanks ? `<tr><th>Also left blank</th><td>${blanks}</td></tr>` : ""}${pdfRows}</table>
+    <p class="muted">${data.ms} ms · ${esc(data._meta?.model || "")}${pages ? ` · ${pages}` : ""}</p>
+    <details><summary>Raw JSON</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre></details>`;
 }
 </script>
 </body>
