@@ -19,6 +19,19 @@
   var busy = false;
   var supported = false;
 
+  // Which email the pane shows now. A timer compares it with the email Outlook has selected.
+  // This is a safety net: it works even if Outlook does not send the "email changed" event.
+  var BUILD = "2026-12-14b";
+  var POLL_MS = 800;
+  var shownKey = "";
+  var diag = { handler: "not registered yet", events: 0, polled: 0, lastId: "" };
+  function renderDiag() {
+    var el = $("diag");
+    if (!el) return;
+    el.textContent = "Pane version " + BUILD + ". Outlook change handler: " + diag.handler + ". Change events from Outlook: " + diag.events +
+      ". Changes found by checking: " + diag.polled + ". Email id: " + (diag.lastId || "(none)") + ".";
+  }
+
   // ---------- Outlook helpers ----------
   function currentItem() {
     var it = Office.context.mailbox && Office.context.mailbox.item;
@@ -76,6 +89,9 @@
   }
   function showCurrent() {
     var it = currentItem();
+    shownKey = it ? describe(it).key : "";
+    diag.lastId = shownKey ? shownKey.slice(-12) : "";
+    renderDiag();
     if (!it) {
       $("subject").textContent = "No email selected";
       $("sender").textContent = "Click an email in your mailbox list.";
@@ -273,12 +289,20 @@
     }).catch(function () { /* the defaults stay */ });
 
     // Keep the pane in step with the selected email (needs the pane to be pinned to stay open).
-    Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, onItemChanged, function (r) {
-      if (r.status !== Office.AsyncResultStatus.Succeeded) {
-        notice("warn", "The pane cannot follow the selected email by itself in this Outlook. Press \"Read this email\" each time.");
-      }
-    });
+    try {
+      Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, function () { diag.events++; onItemChanged(); }, function (r) {
+        diag.handler = r.status === Office.AsyncResultStatus.Succeeded ? "registered" : "FAILED (" + ((r.error && (r.error.code || r.error.message)) || "unknown") + ")";
+        renderDiag();
+      });
+    } catch (e) {
+      diag.handler = "FAILED (" + (e && e.message ? e.message : e) + ")";
+    }
     onItemChanged();
+
+    // Safety net: if Outlook did not send the event, find the change by checking the selected email.
+    setInterval(function () {
+      if (keyNow() !== shownKey) { diag.polled++; onItemChanged(); }
+    }, POLL_MS);
   }
 
   window.OmdPane = { init: init, onItemChanged: onItemChanged };

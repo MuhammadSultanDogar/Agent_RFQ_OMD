@@ -22,8 +22,19 @@
 <button id="read" type="button" disabled>Read this email</button>
 <p class="muted small">Press the button to read the email that is selected now. It also refreshes the pane if it did not change by itself.</p>
 
+<div class="notice" id="pinTip">
+  <strong>Keep this pane open:</strong> click the <strong>pin</strong> icon at the top right of this pane (next to the X).
+  A pinned pane stays open and clears itself when you select another email.
+  An unpinned pane closes when you select another email. This is how Outlook works.
+</div>
+
 <div id="notices"></div>
 <div id="result"></div>
+
+<details class="muted small" id="details">
+  <summary>Details (for support)</summary>
+  <div id="diag"></div>
+</details>
 
 <script src="attachments.js"></script>
 <script src="taskpane.js"></script>
