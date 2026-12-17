@@ -4,6 +4,7 @@ import multer from "multer";
 import { buildMessage } from "./src/emailParser.js";
 import { processEmail } from "./src/pipeline.js";
 import { registerAddin } from "./src/addin/routes.js";
+import { createRagicJob } from "./src/ragic.js";
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 20 } });
@@ -35,6 +36,18 @@ app.post("/process", upload.array("files"), async (req, res) => {
 });
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
+
+// The page sends the fields the user is looking at. This does not read the email again.
+app.post("/ragic/job", express.json({ limit: "1mb" }), async (req, res) => {
+  try {
+    const out = await createRagicJob(req.body?.fields || {});
+    res.json(out);
+  } catch (e) {
+    const code = e.statusCode || 500;
+    if (code >= 500) console.error(e);
+    res.status(code).json({ error: e.message, skipped: e.skipped || [] });
+  }
+});
 
 registerAddin(app); // Outlook add-in routes (src/addin/routes.js). The task pane files are in public/addin/.
 

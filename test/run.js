@@ -8,6 +8,7 @@ import { buildMessage, parseEmailFile } from "../src/emailParser.js";
 import { decideOrderType, addBusinessDays, normalizePhone, descriptiveSubject, materialString, computeDates } from "../src/rules.js";
 import { cleanFacts, EMPTY_FACTS } from "../src/facts.js";
 import { processEmail } from "../src/pipeline.js";
+import { buildJobForm } from "../src/ragic.js";
 
 let passed = 0;
 const t = async (name, fn) => {
@@ -262,6 +263,36 @@ await t("big plan set is cut to 4 pages; small PDFs and damaged files are safe",
   assert.equal((await PDFDocument.load(big.buf)).getPageCount(), 4);
   assert.equal((await firstPages(await blankPdf(1), 4)).sent, 1);
   assert.equal((await firstPages(Buffer.from("not a pdf"))).sent, null);
+});
+
+// ---------- Ragic field mapping (no network) ----------
+console.log("Ragic");
+await t("sends only writable Jobs-sheet values and holds the rest", async () => {
+  const { payload, sent, skipped } = buildJobForm({
+    "Job Name": "Holly Spring",
+    "Order Type": "Yard Order",
+    "Sales Stage": "Requested",
+    Scope: "Deck",
+    "Sales Substage": "Active",
+    "Sales Notes": "Please price this.",
+    "Pick-Up / Delivery": "Delivery",
+    "Job Address: Street": "820 Highway 7",
+    "Sales Rep": "Matt",
+    "Sales Office": "LA",
+  });
+  assert.equal(payload["1000140"], "Holly Spring");
+  assert.equal(payload["1000174"], "Yard Order");
+  assert.equal(payload["1000175"], "Requested");
+  assert.equal(payload["1000177"], "Requested|Active");
+  assert.equal(payload["1000176"], "Delivery");
+  assert.equal(payload["1000194"], "Matt");
+  assert.equal(payload["1003599"], "LA");
+  assert.equal(payload["1004137"], "Deck");
+  assert.equal(payload["1000236"], undefined);
+  assert.deepEqual(sent, ["Job Name", "Order Type", "Sales Stage", "Scope", "Pick-Up / Delivery", "Sales Rep", "Sales Office", "Sales Substage"]);
+  for (const name of ["Sales Notes", "Job Address: Street"]) {
+    assert.ok(skipped.some((item) => item.field === name), name);
+  }
 });
 
 // ---------- server ----------
