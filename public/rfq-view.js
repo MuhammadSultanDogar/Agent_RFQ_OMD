@@ -1,0 +1,288 @@
+// The result screen shared by the web page and the Outlook task pane.
+// It only draws the JSON the reader already returned. It does not extract anything.
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const icon = (d) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="${d}"></path></svg>`;
+  const PEN = icon("M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z");
+  const CHECK = icon("M20 6 9 17l-5-5");
+  const CROSS = icon("M18 6 6 18M6 6l12 12");
+  const PLUS = icon("M12 5v14M5 12h14");
+  const SEND = icon("M22 2 11 13M22 2l-7 20-4-9-9-4z");
+
+  const REQUIRED = new Set(["Job Name", "Order Type", "Pick-Up / Delivery", "Sales Rep", "Sales Office"]);
+  const SELECTS = {
+    "Order Type": ["Yard Order", "Special Order", "Contract Order"],
+    "Pick-Up / Delivery": ["Jobsite Delivery", "Customer Pick-Up", "Pick-Up"],
+    Scope: ["Deck", "Joist", "Deck & Joist"],
+    "Sales Office": ["Baltimore", "Charlotte", "Atlanta", "Orlando", "Houston", "Dallas"],
+    "Job Is": ["Bidding", "Awarded", "Lost", "Cancelled"],
+    "Sales Stage": ["Requested", "Quoted", "Negotiating", "Closed"],
+    "Sales Substage": ["Active", "Pending", "On Hold"],
+  };
+  const LABEL = {
+    "Job Address: Street": "Street",
+    "Job Address: City": "City",
+    "Job State": "State",
+    "Job Address: Zip": "Zip",
+    "(D) Level / (J) Level": "Deck & Joist Level",
+  };
+  const JOB_TOP = ["Job Name", "Order Type", "Pick-Up / Delivery", "Job Address: Street"];
+  const CSZ = ["Job Address: City", "Job State", "Job Address: Zip"];
+  const JOB_MID = ["Sales Rep", "Sales Office"];
+  const CONTRACT = ["Scope", "Bid Date", "Estimate Due", "Building Type", "Construction Type", "(D) Level / (J) Level", "Bid Documents"];
+  const DEFAULTS = ["Job Is", "Sales Stage", "Sales Substage"];
+  const HIDDEN = new Set(["Material (for the sales team)"]);
+
+  let result = null;
+  let jobRows = [];
+  let contactRows = [];
+  let edited = new Set();
+  let originals = {};
+  let jobCreated = false;
+  let companyState = "not_found";
+  let contactState = "not_found";
+  let editing = null;
+  let draft = "";
+  let contractOpen = false;
+  let ragicNote = "";
+
+  const byName = (name) => jobRows.find((r) => r.field === name) || contactRows.find((r) => r.field === name);
+  const val = (name) => byName(name)?.value || "";
+  const star = (name) => REQUIRED.has(name) ? `<span class="req" aria-hidden="true">*</span>` : "";
+  const blank = () => `<span class="b blank solo">blank</span>`;
+
+  function optionsFor(name, current) {
+    const list = SELECTS[name] ? [...SELECTS[name]] : null;
+    if (list && current && !list.includes(current)) list.unshift(current);
+    return list;
+  }
+
+  function cellView(r, compact) {
+    if (editing === r.field) {
+      const opts = optionsFor(r.field, r.value);
+      const multiline = !compact && !opts && (r.field === "Sales Notes" || r.value.includes("\n") || r.value.length > 90);
+      const input = opts
+        ? `<select class="inline-input" data-edit>${[`<option value="">blank</option>`].concat(opts.map((o) => `<option value="${esc(o)}"${o === draft ? " selected" : ""}>${esc(o)}</option>`)).join("")}</select>`
+        : multiline
+          ? `<textarea class="inline-input" rows="5" data-edit>${esc(draft)}</textarea>`
+          : `<input class="inline-input" data-edit value="${esc(draft)}">`;
+      return `<div class="inline-editor${compact ? " compact" : ""}">${input}<div class="edit-actions"><button type="button" class="save-btn" data-save="${esc(r.field)}">${CHECK}${compact ? "" : " Save"}</button><button type="button" class="sec cancel-btn" data-cancel>${CROSS}${compact ? "" : " Cancel"}</button></div></div>`;
+    }
+    const shown = r.value ? esc(r.value) : blank();
+    const pill = edited.has(r.field) ? `<span class="b edited">edited</span>` : "";
+    return `<div class="cell-row"><div class="cell-content" data-copy="${esc(r.value)}">${shown}${pill}</div><button type="button" class="pen-btn" data-edit-field="${esc(r.field)}" title="Edit ${esc(LABEL[r.field] || r.field)}">${PEN}</button></div>`;
+  }
+
+  function rowHtml(r) {
+    const label = LABEL[r.field] || r.field;
+    return `<tr class="${edited.has(r.field) ? "edited-row" : ""}"><th>${esc(label)}${star(r.field)}</th><td class="v edit-cell">${cellView(r, false)}</td></tr>`;
+  }
+
+  function pdfTitle() {
+    const hit = (result?.pdf?.tried || []).find((t) => t.jobName?.value);
+    return hit ? { file: hit.file, value: hit.jobName.value } : null;
+  }
+
+  function jobTable() {
+    const pdf = pdfTitle();
+    const name = byName("Job Name");
+    const top = JOB_TOP.filter((f) => f !== "Job Name").map(byName).filter(Boolean);
+    const city = byName("Job Address: City");
+    const state = byName("Job State");
+    const zip = byName("Job Address: Zip");
+    const placed = new Set([...JOB_TOP, ...CSZ, ...JOB_MID, ...CONTRACT, ...DEFAULTS, "Sales Notes", ...HIDDEN]);
+    const middle = [...JOB_MID.map(byName).filter(Boolean), ...jobRows.filter((r) => !placed.has(r.field))];
+    const csz = (city || state || zip) ? `<tr class="${[city, state, zip].some((r) => r && edited.has(r.field)) ? "edited-row" : ""}"><th>City</th><td class="csz-td"><div class="csz-inline">
+      ${city ? `<div class="csz-seg csz-city">${cellView(city, true)}</div>` : ""}
+      ${state ? `<div class="csz-seg csz-state"><span class="csz-sublabel">State</span><div class="csz-subval">${cellView(state, true)}</div></div>` : ""}
+      ${zip ? `<div class="csz-seg csz-zip"><span class="csz-sublabel">Zip</span><div class="csz-subval">${cellView(zip, true)}</div></div>` : ""}
+    </div></td></tr>` : "";
+    return `<table><tbody>
+      ${name ? rowHtml(name) : ""}
+      ${pdf ? `<tr class="readonly-row"><th>PDF Title</th><td class="v">${esc(pdf.value)} <span class="b rule">read-only</span></td></tr>` : ""}
+      ${top.map(rowHtml).join("")}
+      ${csz}
+      ${middle.map(rowHtml).join("")}
+    </tbody></table>`;
+  }
+
+  function statusPill(state) {
+    const found = state === "found" || state === "created";
+    const text = state === "created" ? "Created in Ragic" : found ? "Found in Ragic" : "Not found in Ragic";
+    return `<span class="rstatus ${found ? "found" : "missing"}">${found ? CHECK : CROSS}${text}</span>`;
+  }
+  function partyHead(title, state, label) {
+    const found = state === "found" || state === "created";
+    return `<div class="ragic-head"><div class="ragic-title"><h2>${title}</h2>${statusPill(state)}</div>${found ? "" : `<button type="button" class="create-btn btn-ok" data-create-party="${esc(label)}">${PLUS} ${esc(label)}</button>`}</div>`;
+  }
+  function plainRow(label, value, matched) {
+    const shown = value ? esc(value) : blank();
+    return `<tr class="${matched ? "matched" : ""}"><th>${matched ? CHECK + " " : ""}${esc(label)}</th><td class="v" data-copy="${esc(value || "")}">${shown}${matched ? `<span class="b matched-tag">matched</span>` : ""}</td></tr>`;
+  }
+
+  function contactTable() {
+    const pdf = pdfTitle();
+    const companyName = val("Company Name");
+    const nameCell = companyState === "found" && companyName
+      ? `<a class="ragic-link" href="#" data-copy="${esc(companyName)}">${esc(companyName)}</a>`
+      : (companyName ? esc(companyName) : blank());
+    return `${partyHead("Company", companyState, "Create company in Ragic")}
+    <table><tbody>
+      <tr><th>Company Name</th><td class="v">${nameCell}</td></tr>
+      ${pdf ? `<tr class="readonly-row" aria-hidden="true"><th></th><td></td></tr>` : ""}
+      ${plainRow("Company Phone", val("Company Phone"), false)}
+      ${plainRow("Company Domain", val("Company Domain"), false)}
+      <tr class="group-row"><th colspan="2"><div class="ragic-head"><div class="ragic-title"><h2>Contact</h2>${statusPill(contactState)}</div>${contactState === "not_found" ? `<button type="button" class="create-btn btn-ok" data-create-party="Create contact in Ragic">${PLUS} Create contact in Ragic</button>` : ""}</div></th></tr>
+      <tr><th>First Name</th><td class="split-td"><div class="split-inline"><div class="split-val" data-copy="${esc(val("Contact First Name"))}">${val("Contact First Name") ? esc(val("Contact First Name")) : blank()}</div><div class="split-right"><span class="split-label">Last Name</span><div class="split-val" data-copy="${esc(val("Contact Last Name"))}">${val("Contact Last Name") ? esc(val("Contact Last Name")) : blank()}</div></div></div></td></tr>
+      ${plainRow("Contact Email", val("Contact Email"), false)}
+      ${plainRow("Contact Phone", val("Contact Phone"), false)}
+    </tbody></table>`;
+  }
+
+  function sideTable(title, names, openControl) {
+    const list = names.map(byName).filter(Boolean);
+    if (!list.length) return "";
+    const body = `<table><tbody>${list.map(rowHtml).join("")}</tbody></table>`;
+    if (openControl) {
+      return `<div class="contract-wrap"><button type="button" class="collapse-head" data-contract>${contractOpen ? "v" : ">"} Contract-Only Fields</button>${contractOpen ? body : ""}</div>`;
+    }
+    return `<div class="${title === "Sales Notes" ? "notes-wrap" : "defaults-wrap"}"><h3 class="defaults-head">${esc(title)}</h3>${body}</div>`;
+  }
+
+  function paint() {
+    const action = $("jobAction");
+    const out = $("out");
+    if (!action || !out) return;
+    const ready = (companyState === "found" || companyState === "created") && (contactState === "found" || contactState === "created");
+    action.innerHTML = !result ? "" : jobCreated
+      ? `<span class="rstatus found">${CHECK} Job created in Ragic${edited.size ? ` (${edited.size} edited)` : ""}</span>`
+      : `<button type="button" id="createJob" class="create-btn ${ready ? "btn-ok" : "btn-missing"}">${SEND} Create job in Ragic</button>`;
+    if (!result) { out.innerHTML = ragicNote ? `<div class="err">${esc(ragicNote)}</div>` : ""; wire(); return; }
+    const u = [result.usage?.facts, ...(result.usage?.pdfs || [])].filter(Boolean);
+    const w = result.warnings || [];
+    out.innerHTML = `
+      <div class="cols"><section><div class="ragic-head"><div class="ragic-title"><h2>Job record (Ragic Jobs sheet)</h2>${edited.size ? `<span class="b edited">${edited.size} ${edited.size === 1 ? "edit" : "edits"}</span>` : ""}</div></div>${jobTable()}</section><section>${contactTable()}</section></div>
+      ${sideTable("Contract-Only Fields", CONTRACT, true)}
+      ${sideTable("Default Values", DEFAULTS)}
+      ${sideTable("Sales Notes", ["Sales Notes"])}
+      <p class="muted meta-line">${result.ms} ms · AI calls: ${u.length} · input tokens: ${u.reduce((a, x) => a + (x.input_tokens || 0), 0)} · output tokens: ${u.reduce((a, x) => a + (x.output_tokens || 0), 0)}</p>
+      ${w.length ? `<div class="warn"><b>Warnings</b><ul>${w.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+      ${ragicNote ? `<div class="warn">${esc(ragicNote)}</div>` : ""}
+      <details><summary class="muted">Raw JSON</summary><pre>${esc(JSON.stringify(result, null, 2))}</pre></details>`;
+    wire();
+  }
+
+  function wire() {
+    const out = $("out");
+    const create = $("createJob");
+    if (create) create.onclick = createJob;
+    out.querySelectorAll("[data-copy]").forEach((el) => el.onclick = (e) => {
+      if (e.target.closest("button, a, input, textarea, select")) return;
+      const text = el.getAttribute("data-copy") || "";
+      if (text && navigator.clipboard) navigator.clipboard.writeText(text);
+    });
+    out.querySelectorAll("[data-edit-field]").forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      editing = b.getAttribute("data-edit-field");
+      draft = val(editing);
+      paint();
+      const input = $("out").querySelector("[data-edit]");
+      if (input) input.focus();
+    });
+    const input = out.querySelector("[data-edit]");
+    if (input) {
+      input.oninput = () => { draft = input.value; };
+      input.onkeydown = (e) => {
+        if (e.key === "Escape") { editing = null; paint(); }
+        if (e.key === "Enter" && (input.tagName !== "TEXTAREA" || e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          saveEdit(editing);
+        }
+      };
+    }
+    out.querySelectorAll("[data-save]").forEach((b) => b.onclick = () => saveEdit(b.getAttribute("data-save")));
+    out.querySelectorAll("[data-cancel]").forEach((b) => b.onclick = () => { editing = null; paint(); });
+    const contract = out.querySelector("[data-contract]");
+    if (contract) contract.onclick = () => { contractOpen = !contractOpen; paint(); };
+    out.querySelectorAll("[data-create-party]").forEach((b) => b.onclick = () => {
+      ragicNote = `${b.getAttribute("data-create-party")} is not connected. Sheet 12 only stores a link to a company and a contact that already exist. I need the company sheet and the contact sheet before this button can write anything.`;
+      paint();
+    });
+  }
+
+  function saveEdit(field) {
+    const row = byName(field);
+    if (!row) return;
+    const input = $("out").querySelector("[data-edit]");
+    const next = input ? input.value : draft;
+    row.value = next;
+    if ((originals[field] || "") === next) edited.delete(field);
+    else edited.add(field);
+    editing = null;
+    jobCreated = false;
+    if (field === "Order Type") contractOpen = /contract/i.test(next);
+    paint();
+  }
+
+  function fieldsForRagic() {
+    const out = {};
+    for (const r of jobRows) out[r.field] = r.value || "";
+    if (!jobRows.find((r) => r.field === "Order Type")) out["Order Type"] = result?.order_type || "";
+    return out;
+  }
+
+  async function createJob() {
+    ragicNote = "";
+    const button = $("createJob");
+    if (button) { button.disabled = true; button.textContent = "Creating..."; }
+    try {
+      const res = await fetch("/ragic/job", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: fieldsForRagic() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Ragic did not accept the job.");
+      jobCreated = true;
+      const held = data.skipped || [];
+      ragicNote = held.length ? `Ragic created the job. These fields were not written: ${held.map((item) => `${item.field} (${item.reason})`).join(" ")}` : "";
+    } catch (e) {
+      ragicNote = e.message;
+    }
+    paint();
+  }
+
+  function show(data) {
+    result = data;
+    jobRows = [
+      { field: "Order Type", value: data.order_type || "", source: "rule" },
+      ...(data.job || []),
+    ];
+    contactRows = data.contact || [];
+    originals = Object.fromEntries(jobRows.map((r) => [r.field, r.value || ""]));
+    edited = new Set();
+    editing = null;
+    jobCreated = false;
+    companyState = "not_found";
+    contactState = "not_found";
+    contractOpen = /contract/i.test(data.order_type || "");
+    ragicNote = "";
+    paint();
+  }
+
+  function clear() {
+    result = null;
+    jobRows = [];
+    contactRows = [];
+    edited = new Set();
+    jobCreated = false;
+    ragicNote = "";
+    companyState = "not_found";
+    contactState = "not_found";
+    editing = null;
+    paint();
+  }
+
+  window.RfqView = { show, clear };
+})();

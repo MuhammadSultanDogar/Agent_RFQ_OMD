@@ -94,7 +94,7 @@
     renderDiag();
     if (!it) {
       $("subject").textContent = "No email selected";
-      $("sender").textContent = "Click an email in your mailbox list.";
+      $("sender").textContent = "";
       $("stamp").textContent = "";
     } else {
       var d = describe(it);
@@ -104,7 +104,7 @@
     }
     updateButton();
   }
-  function clearOutput() { $("notices").innerHTML = ""; $("result").innerHTML = ""; }
+  function clearOutput() { $("notices").innerHTML = ""; if (window.RfqView) RfqView.clear(); }
   function notice(kind, html) { $("notices").insertAdjacentHTML("beforeend", '<div class="notice ' + kind + '">' + html + "</div>"); }
 
   // The selected email changed (or the pane just opened). Clear the old result. Show which email is loaded now.
@@ -114,16 +114,13 @@
     busy = false;
     clearOutput();
     showCurrent();
-    if (currentItem()) setState("idle", "Not read yet. Press \"Read this email\".");
-    else setState("idle", "No email selected.");
+    setState("idle", "");
   }
 
   // ---------- the button ----------
-  function attachmentNotices(cls, sent) {
+  function attachmentNotices(cls) {
     var names = function (l) { return l.map(function (a) { return esc(a.name); }).join(", "); };
     var mb = function (a) { return (a.size / 1048576).toFixed(1) + " MB"; };
-    if (!sent) notice("", "No PDF is attached. The agent reads the email text only. The Job Name then comes from the email, not from a PDF.");
-    if (sent > 1) notice("", sent + " PDFs are sent. The tool stops at the first PDF with a title block it can read.");
     if (cls.extraPdfs.length) notice("warn", "The tool reads up to " + cfg.maxPdfs + " PDFs. Not sent: " + names(cls.extraPdfs) + ".");
     if (cls.largePdfs.length) notice("warn", "PDF too large (limit " + cfg.maxPdfMb + " MB), not sent: " + cls.largePdfs.map(function (a) { return esc(a.name) + " (" + mb(a) + ")"; }).join(", ") + ". Use the <a href=\"/\" target=\"_blank\" rel=\"noopener\">main page</a> for large files.");
     if (cls.cloud.length) notice("warn", "This is a link to a cloud file, not a file attached to the email: " + names(cls.cloud) + ". Outlook gives add-ins no content for it, so it cannot be read. Download the file and use the <a href=\"/\" target=\"_blank\" rel=\"noopener\">main page</a>.");
@@ -173,7 +170,7 @@
           notice("warn", "Could not get " + esc(cls.pdfs[i].name) + ": " + esc(e.message));
         }
       }
-      attachmentNotices(cls, sent);
+      attachmentNotices(cls);
 
       if (!body.trim() && !sent) {
         setState("error", "Nothing to read.");
@@ -206,7 +203,7 @@
         notice("err", "Press \"Read this email\" again.");
         return;
       }
-      render(data, info);
+      RfqView.show(data);
       setState("done", "Done. The result below is for this email.");
     } catch (e) {
       if (stale()) return;
@@ -218,47 +215,6 @@
       clearTimeout(timer);
       if (myRun === run) { busy = false; updateButton(); }
     }
-  }
-
-  // ---------- result ----------
-  var LABEL = { stated: "customer stated", pdf: "PDF title block", rule: "OMD rule", inferred: "inferred", blank: "blank" };
-  var badge = function (s) { return '<span class="b ' + esc(s) + '">' + esc(LABEL[s] || s) + "</span>"; };
-  function rows(list) {
-    return list.map(function (r) {
-      return '<div class="row"><div class="k">' + esc(r.field) + '</div><div class="v" title="Click to copy" data-v="' + esc(r.value) + '">' +
-        (r.value ? esc(r.value) : '<span class="muted">(blank)</span>') + badge(r.source) + "</div>" + (r.note ? '<div class="n">' + esc(r.note) + "</div>" : "") + "</div>";
-    }).join("");
-  }
-  function render(d, info) {
-    var ev = (d.order_basis && d.order_basis.evidence) || {};
-    var yn = function (v) { return v ? "yes" : "no"; };
-    var jobRow = (d.job || []).filter(function (r) { return r.field === "Job Name"; })[0];
-    var pdf = (d.pdf && d.pdf.tried && d.pdf.tried.length) ? d.pdf.tried.map(function (t) {
-      if (t.error) return '<div class="row"><div class="k">' + esc(t.file) + '</div><div class="v">Error: ' + esc(t.error) + "</div></div>";
-      var unused = t.jobName && jobRow && jobRow.source !== "pdf" ? '<div class="n">Not used. For ' + esc(d.order_type) + ", the Job Name follows the subject, address or material rule.</div>" : "";
-      return '<div class="row"><div class="k">' + esc(t.file) + '</div><div class="v">' + (t.titleBlockFound ? "Title block found" : "No title block found") +
-        "<br>Job name: <b>" + (t.jobName ? esc(t.jobName.value) : "(none)") + "</b></div>" + unused + "</div>";
-    }).join("") : '<div class="row"><div class="v muted">No PDF was read.</div></div>';
-    var w = d.warnings || [];
-
-    $("result").innerHTML =
-      '<div class="resultfor">Result for: <b>' + esc(info.subject || "(no subject)") + "</b><br>" + esc(info.fromName || info.fromEmail || "") + "</div>" +
-      '<div class="banner"><div class="big">' + esc(d.order_type) + '</div><div class="muted">' + esc(d.order_reason) + "</div>" +
-      '<div class="small muted">Sheets or pieces: ' + yn(d.order_basis.sheets_or_pieces) + (ev.sheets_or_pieces ? ' "' + esc(ev.sheets_or_pieces) + '"' : "") +
-      "<br>Square feet or squares: " + yn(d.order_basis.square_feet_or_squares) + (ev.square_feet_or_squares ? ' "' + esc(ev.square_feet_or_squares) + '"' : "") +
-      "<br>Joist: " + yn(d.order_basis.joist) + "<br>Plans (PDF title block found): " + yn(d.order_basis.plans_attached) + "</div></div>" +
-      "<p>Sales rep: <b>" + esc((d.sales_rep && d.sales_rep.name) || "not found") + "</b><br>Customer: <b>" + esc((d.customer && d.customer.name) || "?") + "</b> " +
-      '<span class="muted">' + esc((d.customer && d.customer.email) || "no email found") + "</span></p>" +
-      "<h3>Job record (Ragic Jobs sheet)</h3>" + rows(d.job || []) +
-      "<h3>Company and contact</h3>" + rows(d.contact || []) +
-      "<h3>PDF title block (Job Name only)</h3>" + pdf +
-      '<p class="muted small">Nothing was sent to Ragic. Click a value to copy it.</p>' +
-      '<div class="warnings ' + (w.length ? "" : "none") + '"><b>Warnings</b>' +
-      (w.length ? "<ul>" + w.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "<br>No warnings.") + "</div>";
-
-    Array.prototype.forEach.call($("result").querySelectorAll(".v[data-v]"), function (el) {
-      el.onclick = function () { if (navigator.clipboard) navigator.clipboard.writeText(el.dataset.v); };
-    });
   }
 
   // ---------- start ----------
