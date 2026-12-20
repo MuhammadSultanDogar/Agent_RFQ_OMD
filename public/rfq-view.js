@@ -47,6 +47,8 @@
   let contractOpen = false;
   let ragicNote = "";
   let jobUrl = "";
+  let companyMatch = null;
+  let lookupGen = 0;
 
   function safeJobUrl(raw) {
     const url = String(raw || "").trim();
@@ -129,20 +131,21 @@
 
   function contactTable() {
     const pdf = pdfTitle();
-    const companyName = val("Company Name");
-    const nameCell = companyState === "found" && companyName
-      ? `<a class="ragic-link" href="#" data-copy="${esc(companyName)}">${esc(companyName)}</a>`
+    const companyName = companyMatch?.company?.name || val("Company Name");
+    const companyHref = companyMatch?.company?.url || "";
+    const nameCell = companyHref
+      ? `<a class="ragic-link" href="${esc(companyHref)}" target="_blank" rel="noopener noreferrer">${esc(companyName || companyMatch.company.id)}</a>`
       : (companyName ? esc(companyName) : blank());
     return `${partyHead("Company", companyState, "Create company in Ragic")}
     <table><tbody>
-      <tr><th>Company Name</th><td class="v">${nameCell}</td></tr>
+      <tr class="${companyState === "found" ? "matched" : ""}"><th>${companyState === "found" ? CHECK + " " : ""}Company Name</th><td class="v">${nameCell}${companyState === "found" ? `<span class="b matched-tag">matched</span>` : ""}</td></tr>
       ${pdf ? `<tr class="readonly-row" aria-hidden="true"><th></th><td></td></tr>` : ""}
       ${plainRow("Company Phone", val("Company Phone"), false)}
       ${plainRow("Company Domain", val("Company Domain"), false)}
       <tr class="group-row"><th colspan="2"><div class="ragic-head"><div class="ragic-title"><h2>Contact</h2>${statusPill(contactState)}</div>${contactState === "not_found" ? `<button type="button" class="create-btn btn-ok" data-create-party="Create contact in Ragic">${PLUS} Create contact in Ragic</button>` : ""}</div></th></tr>
       <tr><th>First Name</th><td class="split-td"><div class="split-inline"><div class="split-val" data-copy="${esc(val("Contact First Name"))}">${val("Contact First Name") ? esc(val("Contact First Name")) : blank()}</div><div class="split-right"><span class="split-label">Last Name</span><div class="split-val" data-copy="${esc(val("Contact Last Name"))}">${val("Contact Last Name") ? esc(val("Contact Last Name")) : blank()}</div></div></div></td></tr>
-      ${plainRow("Contact Email", val("Contact Email"), false)}
-      ${plainRow("Contact Phone", val("Contact Phone"), false)}
+      ${plainRow("Contact Email", val("Contact Email"), contactState === "found" && companyMatch?.matchedBy === "email")}
+      ${plainRow("Contact Phone", val("Contact Phone"), contactState === "found" && companyMatch?.matchedBy === "contact phone")}
     </tbody></table>`;
   }
 
@@ -242,6 +245,8 @@
     const out = {};
     for (const r of jobRows) out[r.field] = r.value || "";
     if (!jobRows.find((r) => r.field === "Order Type")) out["Order Type"] = result?.order_type || "";
+    if (companyMatch?.company?.id) out["Company-ID"] = companyMatch.company.id;
+    if (companyMatch?.contact?.id) out["Contact-ID"] = companyMatch.contact.id;
     return out;
   }
 
@@ -283,7 +288,40 @@
     contactState = "not_found";
     contractOpen = /contract/i.test(data.order_type || "");
     ragicNote = "";
+    companyMatch = null;
     paint();
+    lookupCompany();
+  }
+
+  async function lookupCompany() {
+    const gen = ++lookupGen;
+    try {
+      const res = await fetch("/ragic/company", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: val("Contact Email"),
+          contactPhone: val("Contact Phone"),
+          companyPhone: val("Company Phone"),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (gen !== lookupGen || !result) return;
+      if (!res.ok) {
+        ragicNote = data.error || "The company lookup did not finish.";
+        paint();
+        return;
+      }
+      companyMatch = data;
+      if (data.found && data.company?.id) companyState = "found";
+      if (data.found && data.contact?.id) contactState = "found";
+      if (data.note) ragicNote = data.note;
+      paint();
+    } catch (e) {
+      if (gen !== lookupGen || !result) return;
+      ragicNote = e.message;
+      paint();
+    }
   }
 
   function clear() {
@@ -293,6 +331,8 @@
     edited = new Set();
     jobCreated = false;
     jobUrl = "";
+    companyMatch = null;
+    lookupGen++;
     ragicNote = "";
     companyState = "not_found";
     contactState = "not_found";

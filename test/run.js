@@ -8,7 +8,7 @@ import { buildMessage, parseEmailFile } from "../src/emailParser.js";
 import { decideOrderType, addBusinessDays, normalizePhone, descriptiveSubject, materialString, computeDates, mergeJobAddress } from "../src/rules.js";
 import { cleanFacts, EMPTY_FACTS } from "../src/facts.js";
 import { processEmail } from "../src/pipeline.js";
-import { buildJobForm, createRagicJob } from "../src/ragic.js";
+import { buildJobForm, createRagicJob, dashedPhone, findCompany } from "../src/ragic.js";
 
 let passed = 0;
 const t = async (name, fn) => {
@@ -403,6 +403,69 @@ await t("returns the job URL from field 1001200", async () => {
     fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ status: "SUCCESS", ragicId: 1, data: { "1001200": "javascript:alert(1)" } }) }),
   });
   assert.equal(bad.jobUrl, "");
+});
+await t("phone queries use dashes", () => {
+  assert.equal(dashedPhone("8132287728"), "813-228-7728");
+  assert.equal(dashedPhone("813-228-7728"), "813-228-7728");
+  assert.equal(dashedPhone("1 (813) 228-7728"), "813-228-7728");
+  assert.equal(dashedPhone("228-7728"), "");
+});
+await t("company lookup tries email, then dashed phones, and reads the company link", async () => {
+  const calls = [];
+  const contact = {
+    _ragicId: 41034,
+    "Company-ID": "Monarch Machine and Tool | C-39387",
+    "(C) Name": "Monarch Machine and Tool",
+    "(C) Ragic URL": "https://na3.ragic.com/odonnellmetaldeck/sales2/1/33718",
+    "Contact-ID": "Leo Ramirez | 40848",
+    "ContactURL": "https://na3.ragic.com/odonnellmetaldeck/sales2/3/41034",
+    Email: "lramirez@monarchmachineandtool.com",
+    Phone: "",
+    ID: "C-39387",
+    "Auto-ID": "40848",
+  };
+  const out = await findCompany({
+    email: "lramirez@monarchmachineandtool.com",
+    contactPhone: "8132287728",
+    companyPhone: "5095477753",
+  }, {
+    env: { RAGIC_CONTACTS_URL: "https://example.test/odonnellmetaldeck/sales2/3", RAGIC_API_KEY: "test-key" },
+    fetchImpl: async (url) => {
+      calls.push(String(url));
+      const hit = String(url).includes("1000127") ? { "41034": contact } : {};
+      return { ok: true, status: 200, text: async () => JSON.stringify(hit) };
+    },
+  });
+  assert.equal(out.found, true);
+  assert.equal(out.matchedBy, "email");
+  assert.equal(out.company.id, "Monarch Machine and Tool | C-39387");
+  assert.equal(out.company.url, "https://na3.ragic.com/odonnellmetaldeck/sales2/1/33718");
+  assert.equal(out.contact.id, "Leo Ramirez | 40848");
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /where=1000127/);
+
+  const phoneCalls = [];
+  const byPhone = await findCompany({ contactPhone: "8132287728" }, {
+    env: { RAGIC_CONTACTS_URL: "https://example.test/odonnellmetaldeck/sales2/3", RAGIC_API_KEY: "test-key" },
+    fetchImpl: async (url) => {
+      phoneCalls.push(decodeURIComponent(String(url)));
+      return { ok: true, status: 200, text: async () => JSON.stringify({ "41034": { ...contact, Phone: "813-228-7728" } }) };
+    },
+  });
+  assert.equal(byPhone.matchedBy, "contact phone");
+  assert.match(phoneCalls[0], /813-228-7728/);
+  assert.doesNotMatch(phoneCalls[0], /8132287728/);
+
+  const { payload, sent } = buildJobForm({
+    "Job Name": "Monarch job",
+    "Company-ID": out.company.id,
+    "Contact-ID": out.contact.id,
+    "Company Name": "Monarch Machine and Tool",
+  });
+  assert.equal(payload["1000167"], "Monarch Machine and Tool | C-39387");
+  assert.equal(payload["1000158"], "Leo Ramirez | 40848");
+  assert.ok(sent.includes("Company-ID"));
+  assert.ok(sent.includes("Contact-ID"));
 });
 
 // ---------- server ----------
