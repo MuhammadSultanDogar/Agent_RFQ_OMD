@@ -46,6 +46,12 @@
   let draft = "";
   let contractOpen = false;
   let ragicNote = "";
+  let jobUrl = "";
+
+  function safeJobUrl(raw) {
+    const url = String(raw || "").trim();
+    return /^https:\/\/[^\s]+$/i.test(url) ? url : "";
+  }
 
   const byName = (name) => jobRows.find((r) => r.field === name) || contactRows.find((r) => r.field === name);
   const val = (name) => byName(name)?.value || "";
@@ -156,9 +162,14 @@
     if (!action || !out) return;
     const ready = (companyState === "found" || companyState === "created") && (contactState === "found" || contactState === "created");
     action.innerHTML = !result ? "" : jobCreated
-      ? `<span class="rstatus found">${CHECK} Job created in Ragic${edited.size ? ` (${edited.size} edited)` : ""}</span>`
+      ? `<span class="rstatus found">${CHECK} Job created in Ragic${edited.size ? ` (${edited.size} edited)` : ""}</span>${jobUrl ? ` <a class="ragic-link job-link" href="${esc(jobUrl)}" target="_blank" rel="noopener noreferrer">${esc(jobUrl)}</a>` : ""}`
       : `<button type="button" id="createJob" class="create-btn ${ready ? "btn-ok" : "btn-missing"}">${SEND} Create job in Ragic</button>`;
-    if (!result) { out.innerHTML = ragicNote ? `<div class="err">${esc(ragicNote)}</div>` : ""; wire(); return; }
+    if (!result) {
+      out.innerHTML = ragicNote ? `<div class="err">${esc(ragicNote)}</div>` : "";
+      wire();
+      if (typeof window.RfqPaneRefresh === "function") window.RfqPaneRefresh();
+      return;
+    }
     const u = [result.usage?.facts, ...(result.usage?.pdfs || [])].filter(Boolean);
     const w = result.warnings || [];
     out.innerHTML = `
@@ -171,6 +182,7 @@
       ${ragicNote ? `<div class="warn">${esc(ragicNote)}</div>` : ""}
       <details><summary class="muted">Raw JSON</summary><pre>${esc(JSON.stringify(result, null, 2))}</pre></details>`;
     wire();
+    if (typeof window.RfqPaneRefresh === "function") window.RfqPaneRefresh();
   }
 
   function wire() {
@@ -221,6 +233,7 @@
     else edited.add(field);
     editing = null;
     jobCreated = false;
+    jobUrl = "";
     if (field === "Order Type") contractOpen = /contract/i.test(next);
     paint();
   }
@@ -245,6 +258,7 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Ragic did not accept the job.");
       jobCreated = true;
+      jobUrl = safeJobUrl(data.jobUrl);
       const held = data.skipped || [];
       ragicNote = held.length ? `Ragic created the job. These fields were not written: ${held.map((item) => `${item.field} (${item.reason})`).join(" ")}` : "";
     } catch (e) {
@@ -264,6 +278,7 @@
     edited = new Set();
     editing = null;
     jobCreated = false;
+    jobUrl = "";
     companyState = "not_found";
     contactState = "not_found";
     contractOpen = /contract/i.test(data.order_type || "");
@@ -277,6 +292,7 @@
     contactRows = [];
     edited = new Set();
     jobCreated = false;
+    jobUrl = "";
     ragicNote = "";
     companyState = "not_found";
     contactState = "not_found";

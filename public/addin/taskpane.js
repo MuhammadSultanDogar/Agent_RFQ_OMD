@@ -105,6 +105,45 @@
     updateButton();
   }
   function clearOutput() { $("notices").innerHTML = ""; if (window.RfqView) RfqView.clear(); }
+
+  // Tabs are only for this pane. One section is shown at a time so the result does not become one long scroll.
+  var activeTab = "email";
+  var hadResult = false;
+  function paneTabs() {
+    var out = $("out");
+    var tabs = [{ id: "email", label: "Email" }];
+    if (!out || !out.querySelector(".cols")) return tabs;
+    tabs.push({ id: "job", label: "Job" });
+    tabs.push({ id: "company", label: "Company" });
+    if (out.querySelector(".contract-wrap")) tabs.push({ id: "contract", label: "Contract" });
+    if (out.querySelector(".defaults-wrap")) tabs.push({ id: "defaults", label: "Defaults" });
+    if (out.querySelector(".notes-wrap")) tabs.push({ id: "notes", label: "Notes" });
+    tabs.push({ id: "more", label: "More" });
+    return tabs;
+  }
+  function refreshTabs() {
+    var out = $("out");
+    var bar = $("sectionTabs");
+    var emailPane = $("emailPane");
+    if (!out || !bar || !emailPane) return;
+    var has = !!out.querySelector(".cols");
+    if (has && !hadResult) activeTab = "job";
+    if (!has) activeTab = "email";
+    hadResult = has;
+    var tabs = paneTabs();
+    if (!tabs.some(function (t) { return t.id === activeTab; })) activeTab = has ? "job" : "email";
+    bar.hidden = !has;
+    bar.innerHTML = has ? tabs.map(function (t) {
+      return '<button type="button" role="tab" data-tab="' + t.id + '" class="' + (t.id === activeTab ? "on" : "") + '">' + t.label + "</button>";
+    }).join("") : "";
+    Array.prototype.forEach.call(bar.querySelectorAll("button"), function (b) {
+      b.onclick = function () { activeTab = b.getAttribute("data-tab"); refreshTabs(); };
+    });
+    emailPane.hidden = has && activeTab !== "email";
+    out.hidden = has && activeTab === "email";
+    out.className = has && activeTab !== "email" ? "tabbed tab-" + activeTab : "";
+  }
+  window.RfqPaneRefresh = refreshTabs;
   function notice(kind, html) { $("notices").insertAdjacentHTML("beforeend", '<div class="notice ' + kind + '">' + html + "</div>"); }
 
   // The selected email changed (or the pane just opened). Clear the old result. Show which email is loaded now.
@@ -261,6 +300,7 @@
     }, POLL_MS);
   }
 
+  refreshTabs();
   window.OmdPane = { init: init, onItemChanged: onItemChanged };
   if (typeof Office === "undefined") {
     blocked("Office.js did not load. Check the network connection and reopen the panel.");

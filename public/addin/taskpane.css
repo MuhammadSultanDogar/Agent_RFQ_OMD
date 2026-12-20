@@ -19,3 +19,20 @@ body { margin: 12px; padding: 0 0 40px; max-width: none; overflow-y: scroll; }
 .notice ul { margin: 4px 0 0 18px; padding: 0; }
 
 a { color: #0550ae; }
+
+.section-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 10px; }
+.section-tabs[hidden] { display: none; }
+.section-tabs button { background: #fff; color: #1f6feb; border-color: #d0d7de; padding: 4px 8px; min-height: 28px; font-size: 12px; font-weight: 600; }
+.section-tabs button.on { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+
+#out.tabbed > * { display: none; }
+#out.tabbed.tab-job > .cols,
+#out.tabbed.tab-company > .cols { display: grid; margin-top: 0; }
+#out.tabbed.tab-job .cols > section:nth-child(2),
+#out.tabbed.tab-company .cols > section:nth-child(1) { display: none; }
+#out.tabbed.tab-contract > .contract-wrap,
+#out.tabbed.tab-defaults > .defaults-wrap,
+#out.tabbed.tab-notes > .notes-wrap { display: block; margin-top: 0; }
+#out.tabbed.tab-more > .meta-line,
+#out.tabbed.tab-more > .warn,
+#out.tabbed.tab-more > details { display: block; }

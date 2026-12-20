@@ -122,5 +122,12 @@ export async function createRagicJob(fields, { fetchImpl = fetch, env = process.
     err.skipped = built.skipped;
     throw err;
   }
-  return { ragicId: data.ragicId ?? data._ragicId ?? null, sent: built.sent, skipped: built.skipped };
+  return { ragicId: data.ragicId ?? data._ragicId ?? null, jobUrl: jobUrlFromRagic(data), sent: built.sent, skipped: built.skipped };
+}
+
+/** Field 1001200 (URLJob) is the link to the created record. Only an https URL is returned. */
+export function jobUrlFromRagic(data) {
+  const record = data && typeof data.data === "object" && data.data ? data.data : data;
+  const raw = String(record?.["1001200"] ?? "").trim();
+  return /^https:\/\/[^\s]+$/i.test(raw) ? raw : "";
 }

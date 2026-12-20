@@ -74,4 +74,5 @@ textarea.inline-input{min-height:120px;font-family:ui-monospace,monospace;font-s
 .err{background:#fdecea;border:1px solid #d93025;padding:10px;border-radius:6px;margin-top:14px}
 pre{background:#f6f8fa;padding:10px;overflow:auto;font-size:12px;border:1px solid #d0d7de;border-radius:6px}
 .ragic-link{color:#1f6feb;font-weight:600}
+.job-link{font-size:13px;word-break:break-all}
 svg{display:block}

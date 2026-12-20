@@ -8,7 +8,7 @@ import { buildMessage, parseEmailFile } from "../src/emailParser.js";
 import { decideOrderType, addBusinessDays, normalizePhone, descriptiveSubject, materialString, computeDates, mergeJobAddress } from "../src/rules.js";
 import { cleanFacts, EMPTY_FACTS } from "../src/facts.js";
 import { processEmail } from "../src/pipeline.js";
-import { buildJobForm } from "../src/ragic.js";
+import { buildJobForm, createRagicJob } from "../src/ragic.js";
 
 let passed = 0;
 const t = async (name, fn) => {
@@ -385,6 +385,24 @@ await t("sends only writable Jobs-sheet values and holds the rest", async () => 
   for (const name of ["Sales Notes", "Job Address: Street"]) {
     assert.ok(skipped.some((item) => item.field === name), name);
   }
+});
+await t("returns the job URL from field 1001200", async () => {
+  const reply = {
+    status: "SUCCESS",
+    ragicId: 99786,
+    data: { "1001200": "https://na3.ragic.com/odonnellmetaldeck/sales2/2/99786" },
+  };
+  const out = await createRagicJob({ "Job Name": "API Test Job" }, {
+    env: { RAGIC_JOBS_URL: "https://example.test/odonnellmetaldeck/toolkit/12", RAGIC_API_KEY: "test-key" },
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify(reply) }),
+  });
+  assert.equal(out.ragicId, 99786);
+  assert.equal(out.jobUrl, "https://na3.ragic.com/odonnellmetaldeck/sales2/2/99786");
+  const bad = await createRagicJob({ "Job Name": "API Test Job" }, {
+    env: { RAGIC_JOBS_URL: "https://example.test/odonnellmetaldeck/toolkit/12", RAGIC_API_KEY: "test-key" },
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ status: "SUCCESS", ragicId: 1, data: { "1001200": "javascript:alert(1)" } }) }),
+  });
+  assert.equal(bad.jobUrl, "");
 });
 
 // ---------- server ----------
