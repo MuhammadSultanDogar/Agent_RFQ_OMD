@@ -5,7 +5,7 @@ import { PDFDocument } from "pdf-lib";
 import { firstPages } from "../extract.js";
 import { splitForwarded, findCustomerEmail, findSalesRep, stripReplyPrefix } from "../src/forward.js";
 import { buildMessage, parseEmailFile } from "../src/emailParser.js";
-import { decideOrderType, addBusinessDays, normalizePhone, descriptiveSubject, materialString, computeDates } from "../src/rules.js";
+import { decideOrderType, addBusinessDays, normalizePhone, descriptiveSubject, materialString, computeDates, mergeJobAddress } from "../src/rules.js";
 import { cleanFacts, EMPTY_FACTS } from "../src/facts.js";
 import { processEmail } from "../src/pipeline.js";
 import { buildJobForm } from "../src/ragic.js";
@@ -253,6 +253,98 @@ await t("empty email with a PDF: the facts call is skipped", async () => {
   const r = await processEmail(msg, { readFacts: async () => { called = true; }, readPdf: async () => ({ title_block_found: true, job_name: { value: "ACME WAREHOUSE", page: 1, evidence: "p", confidence: "high" } }), now: NOW });
   assert.equal(called, false);
   assert.equal(val(r, "Job Name"), "ACME WAREHOUSE");
+});
+
+// ---------- job address: PDF title block first, then the email ----------
+console.log("Job address (PDF title block and email)");
+const withPdf = async (m = msg1()) => ({ ...m, attachments: [{ filename: "S000 plans.pdf", contentType: "application/pdf", content: await blankPdf(1) }] });
+const titleBlock = (addr = {}, over = {}) => async () => ({
+  title_block_found: true,
+  job_name: { value: "SELF-RELIANCE FEDERAL CREDIT UNION", page: 1, evidence: "PROJECT", confidence: "high" },
+  job_address: { street: null, city: null, state: null, zip: null, page: 1, evidence: "PROJECT ADDRESS", confidence: "high", ...addr },
+  ...over,
+});
+const addrOf = (r) => ({ street: val(r, "Job Address: Street"), city: val(r, "Job Address: City"), state: val(r, "Job State"), zip: val(r, "Job Address: Zip") });
+const FULL_PDF_ADDR = { street: "1500 Parkway Dr", city: "Dublin", state: "oh", zip: "43017" };
+
+await t("email address and a PDF: the PDF title block address is used", async () => {
+  const r = await run(await withPdf(), rawCase1(), titleBlock(FULL_PDF_ADDR));
+  assert.deepEqual(addrOf(r), { street: "1500 Parkway Dr", city: "Dublin", state: "OH", zip: "43017" }); // state upper-cased
+  for (const f of ["Job Address: Street", "Job Address: City", "Job State", "Job Address: Zip"]) assert.equal(field(r, f).source, "pdf", f);
+  assert.match(field(r, "Job Address: Street").note, /PDF title block/);
+  assert.ok(r.warnings.some((w) => /email also gives an address/.test(w)), "must warn that the email address was not used");
+});
+await t("email address and no PDF: the email address is used (as before)", async () => {
+  const r = await run(msg1(), rawCase1());
+  assert.deepEqual(addrOf(r), { street: "820 Highway 7", city: "Holly Springs", state: "MS", zip: "38635" });
+  assert.equal(field(r, "Job Address: Street").source, "stated");
+  assert.ok(!r.warnings.some((w) => /email also gives an address/.test(w)));
+});
+await t("PDF address and no address in the email: the PDF address is used", async () => {
+  const raw = { ...rawCase1(), job_address: { street: null, city: null, state: null, zip: null } };
+  const r = await run(await withPdf(), raw, titleBlock(FULL_PDF_ADDR));
+  assert.deepEqual(addrOf(r), { street: "1500 Parkway Dr", city: "Dublin", state: "OH", zip: "43017" });
+  assert.ok(!r.warnings.some((w) => /email also gives an address/.test(w)));
+});
+await t("empty email and a PDF: the PDF address is used", async () => {
+  const msg = { subject: "", from: { name: "Matt Weiss", address: "matt@odonnellmetaldeck.com" }, text: "", attachments: (await withPdf()).attachments };
+  const r = await processEmail(msg, { readFacts: async () => { throw new Error("must not be called"); }, readPdf: titleBlock(FULL_PDF_ADDR), now: NOW });
+  assert.equal(val(r, "Job Address: City"), "Dublin");
+  assert.equal(val(r, "Job Name"), "SELF-RELIANCE FEDERAL CREDIT UNION");
+});
+await t("the job name is the same with or without an address in the PDF answer", async () => {
+  const a = await run(await withPdf(), rawCase1(), titleBlock(FULL_PDF_ADDR));
+  const b = await run(await withPdf(), rawCase1(), async () => ({ title_block_found: true, job_name: { value: "SELF-RELIANCE FEDERAL CREDIT UNION", page: 1, evidence: "PROJECT", confidence: "high" } })); // old answer shape
+  for (const r of [a, b]) {
+    assert.equal(val(r, "Job Name"), "SELF-RELIANCE FEDERAL CREDIT UNION");
+    assert.equal(field(r, "Job Name").source, "pdf");
+  }
+  assert.equal(val(b, "Job Address: City"), "Holly Springs"); // no address in the PDF answer: the email address stays
+});
+await t("PDF gives only city and state, the email is the same place: the missing ZIP and street come from the email", async () => {
+  const r = await run(await withPdf(), rawCase1(), titleBlock({ city: "Holly Springs", state: "MS" }));
+  assert.deepEqual(addrOf(r), { street: "820 Highway 7", city: "Holly Springs", state: "MS", zip: "38635" });
+  assert.equal(field(r, "Job Address: City").source, "pdf");
+  assert.equal(field(r, "Job Address: Zip").source, "stated");
+  assert.ok(!r.warnings.some((w) => /email also gives an address/.test(w)));
+});
+await t("PDF gives only city and state, the email is a different place: not mixed, with a warning", async () => {
+  const r = await run(await withPdf(), rawCase1(), titleBlock({ city: "Dublin", state: "OH" }));
+  assert.deepEqual(addrOf(r), { street: "", city: "Dublin", state: "OH", zip: "" });
+  assert.ok(r.warnings.some((w) => /not mixed/.test(w)));
+});
+await t("a low-confidence PDF address is not used; the email address stays; a warning is shown", async () => {
+  const r = await run(await withPdf(), rawCase1(), titleBlock({ ...FULL_PDF_ADDR, confidence: "low" }));
+  assert.equal(val(r, "Job Address: City"), "Holly Springs");
+  assert.ok(r.warnings.some((w) => /low confidence/.test(w)));
+  assert.equal(val(r, "Job Name"), "SELF-RELIANCE FEDERAL CREDIT UNION");
+});
+await t("no title block found: an address in the answer is ignored", async () => {
+  const r = await run(await withPdf(), rawCase1(), titleBlock(FULL_PDF_ADDR, { title_block_found: false }));
+  assert.equal(val(r, "Job Address: City"), "Holly Springs");
+});
+await t("a PDF answer with all address parts null leaves the email address", async () => {
+  const r = await run(await withPdf(), rawCase1(), titleBlock({}));
+  assert.equal(val(r, "Job Address: City"), "Holly Springs");
+});
+await t("PDF answer has city, state and ZIP but no street: a warning says so, with what the model quoted", async () => {
+  const raw = { ...rawCase1(), job_address: { street: null, city: null, state: null, zip: null } }; // no email address, so a blank street is clear
+  const r = await run(await withPdf(), raw, titleBlock({ city: "Palatine", state: "Illinois", zip: "60067", evidence: "196 E ILLINOIS AVE, PALATINE, ILLINOIS, 60067" }));
+  assert.deepEqual(addrOf(r), { street: "", city: "Palatine", state: "Illinois", zip: "60067" });
+  const w = r.warnings.find((x) => /has no street/.test(x));
+  assert.ok(w, "must warn about the missing street");
+  assert.match(w, /196 E ILLINOIS AVE/); // the quote helps to see that the street was printed
+  assert.equal(r.pdf.tried[0].address_raw.city, "Palatine"); // the model's own answer is kept
+});
+await t("PDF answer with no address at all: a warning says no project address was found", async () => {
+  const r = await run(await withPdf(), rawCase1(), titleBlock({ evidence: "only office addresses" }));
+  assert.ok(r.warnings.some((x) => /No project address was found/.test(x)));
+});
+await t("mergeJobAddress: ZIP+4 matches the same 5-digit ZIP; no address at all stays blank", () => {
+  const m = mergeJobAddress({ street: null, city: "Dublin", state: "OH", zip: "43017-1234" }, { street: "1 Main St", city: "dublin", state: "OH", zip: "43017" });
+  assert.deepEqual(m.addr, { street: "1 Main St", city: "Dublin", state: "OH", zip: "43017-1234" });
+  assert.equal(m.warnings.length, 0);
+  assert.deepEqual(mergeJobAddress(null, {}).addr, { street: "", city: "", state: "", zip: "" });
 });
 
 // ---------- PDF page trimming (unchanged) ----------

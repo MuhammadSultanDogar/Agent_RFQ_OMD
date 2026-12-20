@@ -148,14 +148,64 @@ function pickJobName(orderType, { pdf, facts, subject }) {
   return { value: "", source: "blank", note: "No descriptive subject, no street address, and no material details." };
 }
 
+// ---------- job address: PDF title block first, then the email ----------
+const ADDR_KEYS = ["street", "city", "state", "zip"];
+const addrNorm = (k, v) => (k === "zip" ? String(v || "").replace(/\D/g, "").slice(0, 5) : norm(v));
+const addrText = (a) => ADDR_KEYS.map((k) => a?.[k]).filter(Boolean).join(", ");
+
+/**
+ * Pick the job address.
+ *  - The PDF title block has an address: it wins (even if the email also has one).
+ *  - Only the email has an address: the email address is used.
+ * The PDF and the email are not mixed by guess. A part the PDF left blank is filled from the email only when
+ * the email address is clearly the same place (every part that both give is equal, and at least one part is shared).
+ * Returns { addr, from: {street|city|state|zip: "pdf"|"email"|""}, warnings }.
+ */
+export function mergeJobAddress(pdfAddr, emailAddr) {
+  const e = emailAddr || {};
+  const from = {};
+  const warnings = [];
+  const pdfHas = !!pdfAddr && ADDR_KEYS.some((k) => pdfAddr[k]);
+  if (!pdfHas) {
+    const addr = {};
+    for (const k of ADDR_KEYS) { addr[k] = e[k] || ""; from[k] = e[k] ? "email" : ""; }
+    return { addr, from, warnings };
+  }
+  const emailHas = ADDR_KEYS.some((k) => e[k]);
+  const shared = ADDR_KEYS.filter((k) => pdfAddr[k] && e[k]);
+  const sameCity = emailHas && shared.length > 0 && shared.every((k) => addrNorm(k, pdfAddr[k]) === addrNorm(k, e[k]));
+  const addr = {};
+  let emailLeft = false; // an email part that was not used
+  for (const k of ADDR_KEYS) {
+    if (pdfAddr[k]) { addr[k] = pdfAddr[k]; from[k] = "pdf"; }
+    else if (sameCity && e[k]) { addr[k] = e[k]; from[k] = "email"; }
+    else { addr[k] = ""; from[k] = ""; if (e[k]) emailLeft = true; }
+  }
+  // Tell the user when the email gave an address part that was not used.
+  const differs = emailHas && shared.some((k) => addrNorm(k, pdfAddr[k]) !== addrNorm(k, e[k]));
+  if (differs || emailLeft) {
+    warnings.push(`The email also gives an address (${addrText(e)}). The PDF title block address (${addrText(pdfAddr)}) was used. The two were not mixed. Check the address.`);
+  }
+  return { addr, from, warnings };
+}
+
 // ---------- Section 5: build every field ----------
 const row = (field, value, source, note = "") => ({ field, value: value || "", source: value ? source : "blank", note });
 
-export function buildRecord({ orderType, facts, pdf, msg, fwd, customer, salesRep, today }) {
+export function buildRecord({ orderType, facts, pdf, pdfAddress, msg, fwd, customer, salesRep, today }) {
   const warnings = [];
   const contract = orderType === "Contract Order";
   const yard = orderType === "Yard Order";
-  const addr = facts.job_address || {};
+  // Address: the PDF title block first, then the email. (pickJobName below still reads the email address only.)
+  const merged = mergeJobAddress(pdfAddress?.address, facts.job_address);
+  const addr = merged.addr;
+  warnings.push(...merged.warnings);
+  const pdfAddrNote = pdfAddress
+    ? `PDF title block, exactly as printed (page ${pdfAddress.page ?? "?"}, ${pdfAddress.confidence} confidence). File: ${pdfAddress.file}.${pdfAddress.evidence ? ` Printed: "${pdfAddress.evidence}"` : ""}`
+    : "";
+  const addrRow = (field, key, emailNote) => (merged.from[key] === "pdf"
+    ? row(field, addr[key], "pdf", pdfAddrNote)
+    : row(field, addr[key], "stated", merged.from[key] === "email" && pdfAddress ? "From the email. The PDF title block did not give this part. The email address matches the PDF address." : emailNote));
 
   const name = pickJobName(orderType, { pdf, facts, subject: customer.subject });
   if (!name.value) warnings.push(`No Job Name. ${name.note}`);
@@ -189,10 +239,10 @@ export function buildRecord({ orderType, facts, pdf, msg, fwd, customer, salesRe
     row("Scope", contract ? "Deck, Joist, Access" : "Deck", "rule"),
     pud,
     row("Job Name", name.value, name.source, name.note),
-    row("Job Address: Street", addr.street, "stated", "From the email."),
-    row("Job Address: City", addr.city, "stated"),
-    row("Job State", addr.state, "stated", addr.state ? "From the email address." : "No state in the email. Company state needs Ragic."),
-    row("Job Address: Zip", addr.zip, "stated"),
+    addrRow("Job Address: Street", "street", "From the email."),
+    addrRow("Job Address: City", "city", ""),
+    addrRow("Job State", "state", addr.state ? "From the email address." : (pdfAddress ? "No state in the email or the PDF title block. Company state needs Ragic." : "No state in the email. Company state needs Ragic.")),
+    addrRow("Job Address: Zip", "zip", ""),
     row("Bid Date", fmtDate(dates.bid), dates.bidSource, contract ? (facts.bid_date?.text ? `Customer wrote: "${facts.bid_date.text}". ${dates.how}` : dates.how) : blankDates),
     row("Estimate Due", fmtDate(dates.est), dates.estSource, contract ? dates.how : blankDates),
     row("Building Type", "", "blank", bt ? `Left blank (not sure). Suggested: ${bt}` : "Left blank."),

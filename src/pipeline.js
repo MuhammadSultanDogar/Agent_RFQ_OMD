@@ -14,6 +14,37 @@ import { extractTitleBlock } from "../extract.js";
 
 export const MAX_PDFS = 3;
 
+/**
+ * The project site address from a PDF title block. Returns null when there is none.
+ * A low-confidence address is not used (the title block may show an office address instead of the site).
+ */
+function pdfAddressOf(r, file, warnings) {
+  const a = r.job_address;
+  if (!r.title_block_found || !a) return null;
+  const clean = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const state = clean(a.state);
+  const address = {
+    street: clean(a.street),
+    city: clean(a.city),
+    state: state && /^[a-z]{2}$/i.test(state) ? state.toUpperCase() : state,
+    zip: clean(a.zip),
+  };
+  const printed = clean(a.evidence) ? ` The model quoted: "${clean(a.evidence)}".` : "";
+  if (!Object.values(address).some(Boolean)) {
+    warnings.push(`No project address was found in the title block of "${file}". It may show only office addresses.${printed}`);
+    return null;
+  }
+  if (a.confidence === "low") {
+    warnings.push(`An address was read from "${file}" but with low confidence. It may be an office address, so it was not used.${printed}`);
+    return null;
+  }
+  if (!address.street) {
+    const got = ["city", "state", "zip"].filter((k) => address[k]).map((k) => `${k}: ${address[k]}`).join(", ");
+    warnings.push(`The title block address of "${file}" has no street (found ${got}). Check the title block.${printed}`);
+  }
+  return { address, page: a.page ?? null, confidence: a.confidence || "medium", evidence: clean(a.evidence) };
+}
+
 async function readPdfs(msg, readPdf, warnings) {
   const all = msg.attachments.filter(isPdf);
   if (all.length > MAX_PDFS) warnings.push(`${all.length} PDFs attached. Only the first ${MAX_PDFS} were read.`);
@@ -29,6 +60,8 @@ async function readPdfs(msg, readPdf, warnings) {
       }
       tried.push({
         file: a.filename, titleBlockFound: !!r.title_block_found, location: r.title_block_location || null, jobName,
+        address: pdfAddressOf(r, a.filename, warnings),
+        address_raw: r.job_address || null, // the model's own answer, for checking
         warnings: r.warnings || [], pages: r._meta ? `${r._meta.pages_sent}/${r._meta.pages_total}` : null, usage: r._meta?.usage || null,
       });
       if (r.title_block_found && jobName) break; // one good title block is enough
@@ -56,6 +89,9 @@ export async function processEmail(msg, { readFacts = readEmailFacts, readPdf = 
   const pdfTried = await readPdfs(msg, readPdf, warnings);
   const pdf = pdfTried.find((t) => t.titleBlockFound && t.jobName) || pdfTried.find((t) => t.titleBlockFound) || null;
   const plans = pdfTried.some((t) => t.titleBlockFound);
+  // Project site address from a title block. The PDF used for the job name comes first.
+  const addrHit = (pdf && pdf.address ? pdf : null) || pdfTried.find((t) => t.titleBlockFound && t.address) || null;
+  const pdfAddress = addrHit ? { ...addrHit.address, file: addrHit.file } : null;
   if (pdfTried.length && !plans && !pdfTried.some((t) => t.error)) {
     warnings.push("A PDF is attached but no title block was found, so it is not counted as plans.");
   }
@@ -75,7 +111,7 @@ export async function processEmail(msg, { readFacts = readEmailFacts, readPdf = 
   const order = decideOrderType({ sheets: facts.sheets, sqft: facts.sqft, joist: facts.joist, plans });
   warnings.push(...order.warnings);
 
-  const rec = buildRecord({ orderType: order.type, facts, pdf, msg, fwd, customer, salesRep, today });
+  const rec = buildRecord({ orderType: order.type, facts, pdf, pdfAddress, msg, fwd, customer, salesRep, today });
   warnings.push(...rec.warnings);
 
   return {

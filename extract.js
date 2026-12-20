@@ -33,6 +33,20 @@ const TOOL = {
       job_number: field("Project or job number printed in the title block."),
       date: field("The main date in the title block. Keep the original format."),
       job_name: field("Project name exactly as printed. No clean-up."),
+      job_address: {
+        type: "object",
+        description: "Address of the PROJECT SITE: where the building is being built. Never the office address of a company. See rules.",
+        properties: {
+          street: { type: ["string", "null"], description: "Street with house number, exactly as printed. null if not found." },
+          city: { type: ["string", "null"], description: "City exactly as printed. null if not found." },
+          state: { type: ["string", "null"], description: "State exactly as printed. null if not found." },
+          zip: { type: ["string", "null"], description: "ZIP code exactly as printed. null if not found." },
+          page: { type: ["integer", "null"], description: "1-based page where the address was found." },
+          evidence: { type: ["string", "null"], description: "The printed address text and the label next to it." },
+          confidence: { type: "string", enum: ["high", "medium", "low"] },
+        },
+        required: ["street", "city", "state", "zip", "page", "evidence", "confidence"],
+      },
       other_companies: {
         type: "array",
         description: "Every other company name seen in the title block, with its role.",
@@ -56,7 +70,7 @@ const TOOL = {
       },
       warnings: { type: "array", items: { type: "string" } },
     },
-    required: ["title_block_found", "company_name", "job_number", "date", "job_name", "other_companies", "other_dates", "warnings"],
+    required: ["title_block_found", "company_name", "job_number", "date", "job_name", "job_address", "other_companies", "other_dates", "warnings"],
   },
 };
 
@@ -70,7 +84,17 @@ Rules:
 - A title block often has several companies (architect, engineer, contractor, owner). Put the most likely sender or bidder in company_name. List the others in other_companies with their roles.
 - A title block often has several dates (issue, revision, bid). Put the issue or bid date in date. Put the rest in other_dates with labels.
 - If you are not sure, set confidence to low and add a warning.
-- Set evidence to the label or words next to the value.`;
+- Set evidence to the label or words next to the value.
+
+Project site address (job_address):
+- It is the address of the project: the place where the building is being built.
+- A title block usually also prints the OFFICE addresses of the architect, engineer, contractor and owner. Do NOT use those.
+- Use only an address that is labeled as the project, site, job or location address, or that is printed next to the project name.
+- If the only addresses on the page are company offices, return null for street, city, state and zip, and add a warning.
+- The address is usually printed as lines under the project name: the street (with a house number) first, then the city, state and ZIP. Read every line of that block, including the first one.
+- The title block can be rotated (for example 90 degrees along the edge of a large sheet). Turn the page in your mind and read each line.
+- Copy each part exactly as printed. Do not guess a missing part. A city and state without a street is fine.
+- Set evidence to the printed address and its label. If you are not sure it is the project site, set confidence to low.`;
 
 /** Keep only the first pages. Plan sets can have hundreds of pages. */
 export async function firstPages(buf, max = MAX_PAGES) {
