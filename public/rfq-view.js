@@ -33,6 +33,8 @@
   const CONTRACT = ["Scope", "Bid Date", "Estimate Due", "Building Type", "Construction Type", "(D) Level / (J) Level", "Bid Documents"];
   const DEFAULTS = ["Job Is", "Sales Stage", "Sales Substage"];
   const HIDDEN = new Set(["Material (for the sales team)"]);
+  const CONTACT_FIELDS = ["Company Name", "Company Phone", "Company Domain", "Contact First Name", "Contact Last Name", "Contact Email", "Contact Phone"];
+  const LOOKUP_FIELDS = new Set(["Contact Email", "Contact Phone", "Company Phone"]);
 
   let result = null;
   let jobRows = [];
@@ -124,28 +126,44 @@
     const found = state === "found" || state === "created";
     return `<div class="ragic-head"><div class="ragic-title"><h2>${title}</h2>${statusPill(state)}</div>${found ? "" : `<button type="button" class="create-btn btn-ok" data-create-party="${esc(label)}">${PLUS} ${esc(label)}</button>`}</div>`;
   }
-  function plainRow(label, value, matched) {
-    const shown = value ? esc(value) : blank();
-    return `<tr class="${matched ? "matched" : ""}"><th>${matched ? CHECK + " " : ""}${esc(label)}</th><td class="v" data-copy="${esc(value || "")}">${shown}${matched ? `<span class="b matched-tag">matched</span>` : ""}</td></tr>`;
+  function ensureContactRows() {
+    for (const field of CONTACT_FIELDS) {
+      if (!contactRows.find((r) => r.field === field)) contactRows.push({ field, value: "", source: "blank", note: "" });
+    }
+  }
+
+  function partyCell(field, { matched = false, href = "", display = "" } = {}) {
+    const row = byName(field) || { field, value: "" };
+    if (editing === field) return cellView(row, field === "Contact First Name" || field === "Contact Last Name");
+    const value = display || row.value || "";
+    const shown = href && value
+      ? `<a class="ragic-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>`
+      : (value ? esc(value) : blank());
+    const pill = edited.has(field) ? `<span class="b edited">edited</span>` : "";
+    const match = matched ? `<span class="b matched-tag">matched</span>` : "";
+    return `<div class="cell-row"><div class="cell-content" data-copy="${esc(value)}">${shown}${pill}${match}</div><button type="button" class="pen-btn" data-edit-field="${esc(field)}" title="Edit ${esc(field)}">${PEN}</button></div>`;
+  }
+
+  function partyRow(label, field, matched) {
+    return `<tr class="${matched ? "matched" : ""}${edited.has(field) ? " edited-row" : ""}"><th>${matched ? CHECK + " " : ""}${esc(label)}</th><td class="v edit-cell">${partyCell(field, { matched })}</td></tr>`;
   }
 
   function contactTable() {
     const pdf = pdfTitle();
-    const companyName = companyMatch?.company?.name || val("Company Name");
+    const companyFound = companyState === "found";
+    const companyName = edited.has("Company Name") ? val("Company Name") : (companyMatch?.company?.name || val("Company Name"));
     const companyHref = companyMatch?.company?.url || "";
-    const nameCell = companyHref
-      ? `<a class="ragic-link" href="${esc(companyHref)}" target="_blank" rel="noopener noreferrer">${esc(companyName || companyMatch.company.id)}</a>`
-      : (companyName ? esc(companyName) : blank());
+    const nameMatched = companyFound && !edited.has("Company Name");
     return `${partyHead("Company", companyState, "Create company in Ragic")}
     <table><tbody>
-      <tr class="${companyState === "found" ? "matched" : ""}"><th>${companyState === "found" ? CHECK + " " : ""}Company Name</th><td class="v">${nameCell}${companyState === "found" ? `<span class="b matched-tag">matched</span>` : ""}</td></tr>
+      <tr class="${nameMatched ? "matched" : ""}${edited.has("Company Name") ? " edited-row" : ""}"><th>${nameMatched ? CHECK + " " : ""}Company Name</th><td class="v edit-cell">${partyCell("Company Name", { matched: nameMatched, href: companyHref, display: companyName })}</td></tr>
       ${pdf ? `<tr class="readonly-row" aria-hidden="true"><th></th><td></td></tr>` : ""}
-      ${plainRow("Company Phone", val("Company Phone"), false)}
-      ${plainRow("Company Domain", val("Company Domain"), false)}
+      ${partyRow("Company Phone", "Company Phone", companyFound && companyMatch?.matchedBy === "company phone")}
+      ${partyRow("Company Domain", "Company Domain", false)}
       <tr class="group-row"><th colspan="2"><div class="ragic-head"><div class="ragic-title"><h2>Contact</h2>${statusPill(contactState)}</div>${contactState === "not_found" ? `<button type="button" class="create-btn btn-ok" data-create-party="Create contact in Ragic">${PLUS} Create contact in Ragic</button>` : ""}</div></th></tr>
-      <tr><th>First Name</th><td class="split-td"><div class="split-inline"><div class="split-val" data-copy="${esc(val("Contact First Name"))}">${val("Contact First Name") ? esc(val("Contact First Name")) : blank()}</div><div class="split-right"><span class="split-label">Last Name</span><div class="split-val" data-copy="${esc(val("Contact Last Name"))}">${val("Contact Last Name") ? esc(val("Contact Last Name")) : blank()}</div></div></div></td></tr>
-      ${plainRow("Contact Email", val("Contact Email"), contactState === "found" && companyMatch?.matchedBy === "email")}
-      ${plainRow("Contact Phone", val("Contact Phone"), contactState === "found" && companyMatch?.matchedBy === "contact phone")}
+      <tr class="${edited.has("Contact First Name") || edited.has("Contact Last Name") ? "edited-row" : ""}"><th>First Name</th><td class="split-td"><div class="split-inline"><div class="split-val">${partyCell("Contact First Name")}</div><div class="split-right"><span class="split-label">Last Name</span><div class="split-val">${partyCell("Contact Last Name")}</div></div></div></td></tr>
+      ${partyRow("Contact Email", "Contact Email", contactState === "found" && companyMatch?.matchedBy === "email")}
+      ${partyRow("Contact Phone", "Contact Phone", contactState === "found" && companyMatch?.matchedBy === "contact phone")}
     </tbody></table>`;
   }
 
@@ -200,7 +218,9 @@
     out.querySelectorAll("[data-edit-field]").forEach((b) => b.onclick = (e) => {
       e.stopPropagation();
       editing = b.getAttribute("data-edit-field");
-      draft = val(editing);
+      draft = editing === "Company Name" && !edited.has("Company Name") && companyMatch?.company?.name
+        ? companyMatch.company.name
+        : val(editing);
       paint();
       const input = $("out").querySelector("[data-edit]");
       if (input) input.focus();
@@ -238,6 +258,15 @@
     jobCreated = false;
     jobUrl = "";
     if (field === "Order Type") contractOpen = /contract/i.test(next);
+    if (LOOKUP_FIELDS.has(field)) {
+      companyMatch = null;
+      companyState = "not_found";
+      contactState = "not_found";
+      ragicNote = "";
+      paint();
+      lookupCompany();
+      return;
+    }
     paint();
   }
 
@@ -279,7 +308,8 @@
       ...(data.job || []),
     ];
     contactRows = data.contact || [];
-    originals = Object.fromEntries(jobRows.map((r) => [r.field, r.value || ""]));
+    ensureContactRows();
+    originals = Object.fromEntries([...jobRows, ...contactRows].map((r) => [r.field, r.value || ""]));
     edited = new Set();
     editing = null;
     jobCreated = false;
@@ -313,8 +343,8 @@
         return;
       }
       companyMatch = data;
-      if (data.found && data.company?.id) companyState = "found";
-      if (data.found && data.contact?.id) contactState = "found";
+      companyState = data.found && data.company?.id ? "found" : "not_found";
+      contactState = data.found && data.contact?.id ? "found" : "not_found";
       if (data.note) ragicNote = data.note;
       paint();
     } catch (e) {
