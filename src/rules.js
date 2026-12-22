@@ -159,6 +159,7 @@ const STATE_NAME = {
   oklahoma: "OK", oregon: "OR", pennsylvania: "PA", "rhode island": "RI", "south carolina": "SC", "south dakota": "SD",
   tennessee: "TN", texas: "TX", utah: "UT", vermont: "VT", virginia: "VA", washington: "WA", "west virginia": "WV",
   wisconsin: "WI", wyoming: "WY", "district of columbia": "DC", "washington dc": "DC", "washington d c": "DC",
+  "british columbia": "BC", ontario: "ON", quebec: "QC", "puerto rico": "PR",
 };
 /** Job State is always the two-letter form: "Louisiana" and "la" both become "LA". */
 export function shortState(raw) {

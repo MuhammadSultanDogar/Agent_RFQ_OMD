@@ -129,6 +129,7 @@ await t("state names and abbreviations become the two-letter form", () => {
   assert.equal(shortState("la"), "LA");
   assert.equal(shortState("Illinois"), "IL");
   assert.equal(shortState("oh"), "OH");
+  assert.equal(shortState("Ontario"), "ON");
 });
 await t("FW: and RE: are removed from the subject", () => assert.equal(stripReplyPrefix("FW: RE: Holly Spring"), "Holly Spring"));
 
@@ -417,21 +418,59 @@ await t("sends only writable Jobs-sheet values and holds the rest", async () => 
     "Sales Notes": "Please price this.",
     "Pick-Up / Delivery": "Delivery",
     "Job Address: Street": "820 Highway 7",
+    "Job Address: City": "Holly Springs",
+    "Job State": "Mississippi",
+    "Job Address: Zip": "38635",
+    "Bid Date": "2026-12-18 (Fri)",
+    "Estimate Due": "2026-12-15 (Tue)",
     "Sales Rep": "Matt",
     "Sales Office": "LA",
+    "Bid Documents": "1 file: plans.pdf",
   });
   assert.equal(payload["1000140"], "Holly Spring");
   assert.equal(payload["1000174"], "Yard Order");
   assert.equal(payload["1000175"], "Requested");
   assert.equal(payload["1000177"], "Requested|Active");
-  assert.equal(payload["1000176"], "Delivery");
+  assert.equal(payload["1000176"], "Jobsite Delivery");
   assert.equal(payload["1000194"], "Matt");
   assert.equal(payload["1003599"], "LA");
   assert.equal(payload["1004137"], "Deck");
   assert.equal(payload["1000236"], "Please price this.");
-  assert.deepEqual(sent, ["Job Name", "Order Type", "Sales Stage", "Scope", "Sales Notes", "Pick-Up / Delivery", "Sales Rep", "Sales Office", "Sales Substage"]);
-  assert.ok(skipped.some((item) => item.field === "Job Address: Street"));
+  assert.equal(payload["1001588"], "820 Highway 7");
+  assert.equal(payload["1001953"], "Holly Springs");
+  assert.equal(payload["1001954"], "MS");
+  assert.equal(payload["1001955"], "38635");
+  assert.equal(payload["1003879"], "2026/12/18");
+  assert.equal(payload["1004943"], "2026/12/15");
+  assert.deepEqual(sent, ["Job Name", "Order Type", "Sales Stage", "Scope", "Sales Notes", "Pick-Up / Delivery", "Job Address: Street", "Job Address: City", "Job State", "Job Address: Zip", "Bid Date", "Estimate Due", "Sales Rep", "Sales Office", "Sales Substage"]);
+  assert.ok(skipped.some((item) => item.field === "Bid Documents"));
+  assert.ok(!skipped.some((item) => item.field === "Job Address: Street"));
   assert.ok(!skipped.some((item) => item.field === "Sales Notes"));
+});
+await t("maps contract scope, takeoff substage, and filled building fields", () => {
+  const { payload, sent, skipped } = buildJobForm({
+    "Job Name": "Credit Union",
+    "Order Type": "Contract Order",
+    "Sales Stage": "Estimating",
+    "Sales Substage": "0-Takeoff Needed",
+    Scope: "Deck, Joist, Access",
+    "Pick-Up / Delivery": "Customer Pick-Up",
+    "Building Type": "Education",
+    "Construction Type": "New Construction",
+    "(D) Level / (J) Level": "Simple",
+    "Job Is": "Lost",
+  });
+  assert.deepEqual(payload["1004137"], ["Deck", "Joist", "Access."]);
+  assert.equal(payload["1000177"], "Estimating|0) Takeoff Strategy");
+  assert.equal(payload["1000176"], "Pick-Up");
+  assert.equal(payload["1005120"], "Education");
+  assert.equal(payload["1008644"], "New Construction");
+  assert.equal(payload["1004262"], "1-Simple");
+  assert.equal(payload["1008177"], "1-Simple");
+  assert.ok(sent.includes("Scope"));
+  assert.ok(skipped.some((item) => item.field === "Job Is"));
+  const deckJoist = buildJobForm({ Scope: "Deck & Joist" });
+  assert.deepEqual(deckJoist.payload["1004137"], ["Deck", "Joist"]);
 });
 await t("returns the job URL from field 1001200", async () => {
   const reply = {

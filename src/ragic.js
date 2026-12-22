@@ -2,39 +2,122 @@
 // Field ids are from the Jobs sheet schema (sheet index 12).
 // A value is sent only when that field is writable and the value is one of the sheet's options.
 // Company and contact are links. The UI sends the link text found on the Contacts sheet.
-// Other link and computed fields are still held back. Sales Notes is sent even though the sheet marks it read-only.
+// Sales Notes is sent even though the sheet marks it read-only.
+// Job street, city, state, and zip are writable. Their formulas copy another address only for Pick-Up and Shop Delivery.
+
+import { shortState } from "./rules.js";
+
+const STATE_OPTIONS = [
+  "AK", "AL", "AR", "AZ", "BC", "CA", "CO", "CT", "DC", "DE", "FL", "GA", "HI", "IA", "ID", "IL", "IN", "KS", "KY", "LA",
+  "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ", "NM", "NV", "NY", "OH", "OK", "ON", "OR",
+  "PA", "PR", "QC", "RI", "SC", "SD", "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY",
+];
+
+const SUBSTAGE_OPTIONS = [
+  "Requested|Active", "Requested|WO Customer", "Requested|WO Supplier", "Requested|DNB - OMD", "Requested|DNB - Customer", "Requested|Dead",
+  "Estimating|0) Takeoff Strategy", "Estimating|1) RFI Needed", "Estimating|2) MFR Takeoff Requested", "Estimating|3) Estimate Needed",
+  "Estimating|4) Estimate In Process", "Estimating|5) Review Needed", "Estimating|6) Review In Process", "Estimating|7) Costs",
+  "Estimating|8) Pricing", "Estimating|9) Ready",
+  "Quoted|Active", "Quoted|Dead", "Quoted|Lost", "Quoted|Pre-Order", "Quoted|Order", "Quoted|Cancelled",
+];
+
+const LEVEL_OPTIONS = ["1-Simple", "2-Intermediate", "3-Complex"];
 
 const SELECT = {
   "Order Type": { id: "1000174", options: ["Yard Order", "Special Order", "Contract Order"] },
   "Job Is": { id: "1000178", options: ["Budgeting", "Bidding", "Re-Bid", "Awarded", "Awarded to GC"] },
-  Scope: { id: "1004137", options: ["Deck", "Joist", "Access."] },
+  "Sales Stage": { id: "1000175", options: ["Requested", "Estimating", "Quoted"] },
+  "Pick-Up / Delivery": {
+    id: "1000176",
+    options: ["Pick-Up", "Shop Delivery", "Jobsite Delivery"],
+    alias: {
+      "customer pick-up": "Pick-Up",
+      "customer pickup": "Pick-Up",
+      pickup: "Pick-Up",
+      "pick up": "Pick-Up",
+      delivery: "Jobsite Delivery",
+    },
+  },
+  "Building Type": {
+    id: "1005120",
+    options: [
+      "Church / Religious", "Distribution / Manufacturing / Warehouse", "Education", "Government / Public Works / Military",
+      "Gym / Theater / Auditorium", "Hospital", "Industrial", "Other", "Pipe Bridge / Bridge", "Residential",
+      "Retail / Office / Restaurant / Medical", "Self-Storage", "Transportation", "Water Treatment / Pump Station",
+    ],
+  },
+  "Construction Type": { id: "1008644", options: ["Addition / Renovation", "New Construction"] },
 };
 
 const TEXT = {
   "Job Name": "1000140",
-  "Bid Date": "1003879",
-  "Estimate Due": "1004943",
-  "Sales Stage": "1000175",
+  "Job Address: Street": "1001588",
+  "Job Address: City": "1001953",
+  "Job Address: Zip": "1001955",
   "Sales Rep": "1000194",
   "Sales Office": "1003599",
-  "Pick-Up / Delivery": "1000176",
   "Company-ID": "1000167",
   "Contact-ID": "1000158",
   "Sales Notes": "1000236",
 };
 
+const DATES = {
+  "Bid Date": "1003879",
+  "Estimate Due": "1004943",
+};
+
 const HELD = {
-  "Job Address: Street": "The job street on this sheet is a computed field.",
-  "Job Address: City": "The job city on this sheet is a computed field.",
-  "Job State": "The job state on this sheet is a computed field.",
-  "Job Address: Zip": "The job zip on this sheet is a computed field.",
-  "Building Type": "Building Type is a link to another sheet.",
-  "Construction Type": "Construction Type is a link to another sheet.",
-  "(D) Level / (J) Level": "The sheet stores 1-Simple, 2-Intermediate, or 3-Complex, on two separate fields.",
   "Bid Documents": "Bid Documents is a file upload, not text.",
   "Company Name": "Company is written through Company-ID, not as a name.",
   "Contact Email": "Contact is written through Contact-ID, not as an email.",
+  "Material (for the sales team)": "Materials on this sheet is read-only.",
 };
+
+function selectValue(field, value) {
+  const spec = SELECT[field];
+  if (spec.options.includes(value)) return value;
+  const alias = spec.alias?.[value.toLowerCase()];
+  return alias && spec.options.includes(alias) ? alias : "";
+}
+
+function ragicDate(raw) {
+  const text = String(raw || "").trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}/${iso[2]}/${iso[3]}`;
+  const ymd = text.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+  if (ymd) return `${ymd[1]}/${ymd[2].padStart(2, "0")}/${ymd[3].padStart(2, "0")}`;
+  const mdy = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (!mdy) return "";
+  const year = mdy[3].length === 2 ? `20${mdy[3]}` : mdy[3];
+  return `${year}/${mdy[1].padStart(2, "0")}/${mdy[2].padStart(2, "0")}`;
+}
+
+function scopeValues(raw) {
+  const parts = String(raw || "").split(/\s*(?:,|&|\/|\band\b)\s*/i).map((part) => part.trim()).filter(Boolean);
+  const mapped = [];
+  for (const part of parts) {
+    const value = /^access\.?$/i.test(part) ? "Access." : part;
+    if (!["Deck", "Joist", "Access."].includes(value)) return [];
+    if (!mapped.includes(value)) mapped.push(value);
+  }
+  return mapped;
+}
+
+function substageValue(sub, stage) {
+  if (SUBSTAGE_OPTIONS.includes(sub)) return sub;
+  const label = sub === "0-Takeoff Needed" || sub === "Takeoff Needed" ? "0) Takeoff Strategy" : sub;
+  const combined = stage ? `${stage}|${label}` : label;
+  return SUBSTAGE_OPTIONS.includes(combined) ? combined : "";
+}
+
+function levelValue(raw) {
+  if (LEVEL_OPTIONS.includes(raw)) return raw;
+  const key = raw.toLowerCase().replace(/^\d+\s*[-.)]?\s*/, "");
+  if (key === "simple") return "1-Simple";
+  if (key === "intermediate") return "2-Intermediate";
+  if (key === "complex") return "3-Complex";
+  return "";
+}
 
 /** Sheet URL plus the query the working Ragic call uses: ?api&v=3 */
 export function ragicEndpoint(raw) {
@@ -67,12 +150,54 @@ export function buildJobForm(fields) {
       skipped.push({ field, reason: HELD[field] });
       continue;
     }
-    if (SELECT[field]) {
-      if (!SELECT[field].options.includes(value)) {
+    if (field === "(D) Level / (J) Level") {
+      const level = levelValue(value);
+      if (!level) {
+        skipped.push({ field, reason: `"${value}" is not 1-Simple, 2-Intermediate, or 3-Complex.` });
+        continue;
+      }
+      payload["1004262"] = level;
+      payload["1008177"] = level;
+      sent.push(field);
+      continue;
+    }
+    if (DATES[field]) {
+      const date = ragicDate(value);
+      if (!date) {
+        skipped.push({ field, reason: `"${value}" is not a date Ragic can store.` });
+        continue;
+      }
+      payload[DATES[field]] = date;
+      sent.push(field);
+      continue;
+    }
+    if (field === "Scope") {
+      const scope = scopeValues(value);
+      if (!scope.length) {
         skipped.push({ field, reason: `"${value}" is not one of the choices on this Ragic sheet.` });
         continue;
       }
-      payload[SELECT[field].id] = value;
+      payload["1004137"] = scope.length === 1 ? scope[0] : scope;
+      sent.push(field);
+      continue;
+    }
+    if (field === "Job State") {
+      const state = shortState(value);
+      if (!STATE_OPTIONS.includes(state)) {
+        skipped.push({ field, reason: `"${value}" is not one of the choices on this Ragic sheet.` });
+        continue;
+      }
+      payload["1001954"] = state;
+      sent.push(field);
+      continue;
+    }
+    if (SELECT[field]) {
+      const chosen = selectValue(field, value);
+      if (!chosen) {
+        skipped.push({ field, reason: `"${value}" is not one of the choices on this Ragic sheet.` });
+        continue;
+      }
+      payload[SELECT[field].id] = chosen;
       sent.push(field);
       continue;
     }
@@ -86,8 +211,13 @@ export function buildJobForm(fields) {
   const sub = String(source["Sales Substage"] ?? "").trim();
   if (sub) {
     const stage = String(source["Sales Stage"] ?? "").trim();
-    payload["1000177"] = sub.includes("|") ? sub : (stage ? `${stage}|${sub}` : sub);
-    sent.push("Sales Substage");
+    const chosen = substageValue(sub, stage);
+    if (chosen) {
+      payload["1000177"] = chosen;
+      sent.push("Sales Substage");
+    } else {
+      skipped.push({ field: "Sales Substage", reason: `"${sub}" is not one of the choices on this Ragic sheet.` });
+    }
   }
   return { payload, sent, skipped };
 }
