@@ -25,7 +25,6 @@ th{background:#f6f8fa;width:170px;font-weight:600}
 .party-table th{white-space:nowrap;width:1%;}
 .party-label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .party-table{margin:0 0 16px}
-.ragic-people{margin-top:8px}
 .req{color:#a40e26;margin-left:3px;font-weight:700}
 .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start;margin-top:20px}
 @media (max-width:1000px){.cols{grid-template-columns:1fr}}

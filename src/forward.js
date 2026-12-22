@@ -98,12 +98,34 @@ export function findCustomerEmail(fwd) {
 }
 
 const THREAD_START = /^(on\b.+\bwrote:\s*|-{2,}\s*(original|forwarded) message\s*-{2,}|_{5,}|begin forwarded message:?)$/i;
-const CLOSE_LINE = /^(thanks|thank you|best|best regards|regards|sincerely|cheers|respectfully)[,!.]*$/i;
-const ASK_WORD = /\b(quote|price|pricing|need|please|rfq|deck|joist|square|sq\.?\s*ft|bid)\b/i;
+const ASK_WORD = /\b(quote|price|pricing|please|rfq|deck|joist|square|sq\.?\s*ft|gauge|sheet|lead\s*time)\b/i;
 
 function headerBlockAt(lines, i) {
   if (!/^\s*from:\s+\S/i.test(lines[i])) return false;
-  return lines.slice(i + 1, i + 6).some((l) => /^\s*(sent|date|to|subject)\s*:/i.test(l));
+  return lines.slice(i + 1, i + 8).some((l) => /^\s*(sent|date|to|cc|subject)\s*:/i.test(l));
+}
+
+/** Put inline forward headers on their own lines so a one-block thread can be split. */
+function breakHeaders(text) {
+  return String(text || "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]*((?:-{2,}\s*)?(?:forwarded message|original message)\s*-{2,}|_{5,}|begin forwarded message:?)[ \t]*/gi, "\n$1\n")
+    .replace(/[ \t]*(?=(?:from|sent|date|to|cc|bcc|subject)\s*:)/gi, "\n")
+    .replace(/[ \t]*(?=sent from my )/gi, "\n")
+    .split("\n")
+    .map((line) => line
+      .replace(/^(subject\s*:\s*.+?)\s{2,}(?=\S)/i, "$1\n")
+      .replace(/^(subject\s*:\s*.+?)\s+(?=(hi|hello|dear|good morning|good afternoon|hope)\b)/i, "$1\n"))
+    .join("\n");
+}
+
+function closingOf(line) {
+  const m = String(line || "").trim().match(/^(thanks|thank you|best regards|kind regards|regards|sincerely|cheers|respectfully)\b[,!.]*/i);
+  if (!m) return "";
+  const rest = line.trim().slice(m[0].length).trim();
+  if (!rest) return line.trim();
+  if (rest.length <= 40 && !ASK_WORD.test(rest)) return m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+  return "";
 }
 
 function looksLikeSignature(lines) {
@@ -113,27 +135,19 @@ function looksLikeSignature(lines) {
   return contact && lines.every((l) => l.length <= 70);
 }
 
-/**
- * The latest ask in an email body.
- * Drops older quoted thread, the signature, and lines that are only a closing.
- */
-export function latestAsk(text) {
-  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+function stripSignature(lines) {
   let end = lines.length;
   for (let i = 0; i < lines.length; i++) {
-    if (i > 0 && (THREAD_START.test(lines[i].trim()) || headerBlockAt(lines, i) || /^\s*>/.test(lines[i]))) {
-      end = i;
-      break;
-    }
+    const t = lines[i].trim();
+    if (/^--\s*$/.test(t) || /^sent from my /i.test(t)) { end = i; break; }
   }
   let body = lines.slice(0, end);
-  let cut = body.length;
-  for (let i = 0; i < body.length; i++) {
-    const t = body[i].trim();
-    if (/^--\s*$/.test(t) || /^sent from my /i.test(t) || (i > 0 && CLOSE_LINE.test(t))) { cut = i; break; }
-  }
-  body = body.slice(0, cut);
   while (body.length && !body[body.length - 1].trim()) body.pop();
+  for (let i = 0; i < body.length; i++) {
+    const close = closingOf(body[i]);
+    if (!close) continue;
+    return [...body.slice(0, i), close].join("\n").trim();
+  }
   let blank = -1;
   for (let i = body.length - 1; i >= 0; i--) {
     if (!body[i].trim()) { blank = i; break; }
@@ -143,7 +157,52 @@ export function latestAsk(text) {
     const head = body.slice(0, blank).join("\n").trim();
     if (head && tail.length && tail.length <= 8 && looksLikeSignature(tail)) body = body.slice(0, blank);
   }
-  return body.join("\n").trim();
+  let text = body.join("\n").trim();
+  text = text.replace(/\s*sent from my [\s\S]*$/i, "").trim();
+  const inline = text.match(/^(.*\b(?:thanks|thank you))\b([\s\S]*)$/i);
+  if (inline && /\b(cell|phone|mobile|llc|inc|corp)\b|\d{3}[-.\s]?\d{3}[-.\s]?\d{4}/i.test(inline[2])) {
+    text = inline[1].trim();
+  }
+  return text;
+}
+
+function isForwardNote(text) {
+  const t = String(text || "").trim();
+  if (!t || t.length > 180) return false;
+  if (/\d/.test(t) && ASK_WORD.test(t)) return false;
+  return t.split("\n").filter((l) => l.trim()).length <= 4;
+}
+
+/**
+ * The latest customer ask.
+ * Forward headers, older thread, and the signature are left out. A closing such as "Thanks" stays.
+ */
+export function latestAsk(text) {
+  const lines = breakHeaders(text).split("\n");
+  const bodies = [];
+  let buf = [];
+  const flush = () => {
+    const body = stripSignature(buf);
+    if (body) bodies.push(body);
+    buf = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (THREAD_START.test(t)) { flush(); continue; }
+    if (headerBlockAt(lines, i)) {
+      flush();
+      i++;
+      while (i < lines.length && (HDR.test(lines[i]) || !lines[i].trim())) i++;
+      i--;
+      continue;
+    }
+    if (/^\s*>/.test(lines[i])) { flush(); break; }
+    buf.push(lines[i]);
+  }
+  flush();
+  if (!bodies.length) return "";
+  if (isForwardNote(bodies[0]) && bodies[1]) return bodies[1];
+  return bodies[0];
 }
 
 /**

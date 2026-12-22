@@ -2,7 +2,7 @@
 // cleanFacts() then checks every fact against the email text and drops what is not there.
 import Anthropic from "@anthropic-ai/sdk";
 import { MODEL } from "../extract.js";
-import { isValidIso, norm } from "./rules.js";
+import { isValidIso, norm, shortState } from "./rules.js";
 
 const str = (description) => ({ type: ["string", "null"], description });
 
@@ -166,7 +166,7 @@ export function cleanFacts(raw = {}, text, warnings) {
     delivery,
     bid_date: { text: bdText, iso },
     project_name: keep(raw.project_name, "project name"),
-    job_address: { street: keep(a.street, "street"), city: keep(a.city, "city"), state: state && /^[a-z]{2}$/i.test(state) ? state.toUpperCase() : state, zip: keep(a.zip, "zip") },
+    job_address: { street: keep(a.street, "street"), city: keep(a.city, "city"), state: shortState(state), zip: keep(a.zip, "zip") },
     material: {
       qty: keep(m.qty, "quantity"), unit: ["sheets", "pieces", "sq_ft", "squares"].includes(m.unit) ? m.unit : null,
       depth: keep(m.depth, "depth"), type: keep(m.type, "deck type"), gauge: keep(m.gauge, "gauge"), finish: keep(m.finish, "finish"), length: keep(m.length, "length"),

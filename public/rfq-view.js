@@ -29,7 +29,7 @@
   };
   const JOB_TOP = ["Job Name", "Order Type", "Pick-Up / Delivery", "Job Address: Street"];
   const CSZ = ["Job Address: City", "Job State", "Job Address: Zip"];
-  const JOB_MID = ["Sales Rep", "Sales Office"];
+  const JOB_MID = ["Sales Rep"];
   const CONTRACT = ["Scope", "Bid Date", "Estimate Due", "Building Type", "Construction Type", "(D) Level / (J) Level", "Bid Documents"];
   const DEFAULTS = ["Job Is", "Sales Stage", "Sales Substage"];
   const HIDDEN = new Set(["Material (for the sales team)"]);
@@ -57,7 +57,6 @@
     return /^https:\/\/[^\s]+$/i.test(url) ? url : "";
   }
 
-  const paneMode = () => typeof window.RfqPaneRefresh === "function";
   const byName = (name) => jobRows.find((r) => r.field === name) || contactRows.find((r) => r.field === name);
   const val = (name) => byName(name)?.value || "";
   const star = (name) => REQUIRED.has(name) ? `<span class="req" aria-hidden="true">*</span>` : "";
@@ -102,9 +101,8 @@
     const city = byName("Job Address: City");
     const state = byName("Job State");
     const zip = byName("Job Address: Zip");
-    const placed = new Set([...JOB_TOP, ...CSZ, ...JOB_MID, ...CONTRACT, ...DEFAULTS, "Sales Notes", ...HIDDEN]);
-    const mid = paneMode() ? [] : JOB_MID.map(byName).filter(Boolean);
-    const middle = [...mid, ...jobRows.filter((r) => !placed.has(r.field))];
+    const placed = new Set([...JOB_TOP, ...CSZ, ...JOB_MID, "Sales Office", ...CONTRACT, ...DEFAULTS, "Sales Notes", ...HIDDEN]);
+    const middle = [...JOB_MID.map(byName).filter(Boolean), ...jobRows.filter((r) => !placed.has(r.field))];
     const csz = (city || state || zip) ? `<tr class="${[city, state, zip].some((r) => r && edited.has(r.field)) ? "edited-row" : ""}"><th>City</th><td class="csz-td"><div class="csz-inline">
       ${city ? `<div class="csz-seg csz-city">${cellView(city, true)}</div>` : ""}
       ${state ? `<div class="csz-seg csz-state"><span class="csz-sublabel">State</span><div class="csz-subval">${cellView(state, true)}</div></div>` : ""}
@@ -153,16 +151,6 @@
     return `<tr class="${matched ? "matched" : ""}${edited.has(field) ? " edited-row" : ""}"><th>${partyLabel(label, matched)}</th><td class="v edit-cell">${partyCell(field, { matched })}</td></tr>`;
   }
 
-  function ragicPeople() {
-    if (!paneMode()) return "";
-    const rep = byName("Sales Rep");
-    const office = byName("Sales Office");
-    return `<div class="ragic-people"><h3 class="defaults-head">Sales</h3><table class="party-table"><tbody>
-      ${rep ? rowHtml(rep) : ""}
-      ${office ? rowHtml(office) : ""}
-    </tbody></table></div>`;
-  }
-
   function contactTable() {
     const pdf = pdfTitle();
     const companyFound = companyState === "found";
@@ -175,14 +163,14 @@
       ${pdf ? `<tr class="readonly-row" aria-hidden="true"><th></th><td></td></tr>` : ""}
       ${partyRow("Company Phone", "Company Phone", companyFound && companyMatch?.matchedBy === "company phone")}
       ${partyRow("Company Domain", "Company Domain", false)}
+      ${byName("Sales Office") ? rowHtml(byName("Sales Office")) : ""}
     </tbody></table>
     ${partyHead("Contact", contactState, "Create contact in Ragic")}
     <table class="party-table"><tbody>
       <tr class="${edited.has("Contact First Name") || edited.has("Contact Last Name") ? "edited-row" : ""}"><th>First Name</th><td class="split-td"><div class="split-inline"><div class="split-val">${partyCell("Contact First Name")}</div><div class="split-right"><span class="split-label">Last Name</span><div class="split-val">${partyCell("Contact Last Name")}</div></div></div></td></tr>
       ${partyRow("Contact Email", "Contact Email", contactState === "found" && companyMatch?.matchedBy === "email")}
       ${partyRow("Contact Phone", "Contact Phone", contactState === "found" && companyMatch?.matchedBy === "contact phone")}
-    </tbody></table>
-    ${ragicPeople()}`;
+    </tbody></table>`;
   }
 
   function sideTable(title, names, openControl) {

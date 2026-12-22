@@ -5,7 +5,7 @@ import { PDFDocument } from "pdf-lib";
 import { firstPages } from "../extract.js";
 import { splitForwarded, findCustomerEmail, findSalesRep, stripReplyPrefix, latestAsk } from "../src/forward.js";
 import { buildMessage, parseEmailFile } from "../src/emailParser.js";
-import { decideOrderType, addBusinessDays, normalizePhone, descriptiveSubject, materialString, computeDates, mergeJobAddress } from "../src/rules.js";
+import { decideOrderType, addBusinessDays, normalizePhone, descriptiveSubject, materialString, computeDates, mergeJobAddress, shortState } from "../src/rules.js";
 import { cleanFacts, EMPTY_FACTS } from "../src/facts.js";
 import { processEmail } from "../src/pipeline.js";
 import { buildJobForm, createRagicJob, dashedPhone, findCompany } from "../src/ragic.js";
@@ -91,7 +91,44 @@ await t("recipient email on the roster is the sales rep", () => {
 await t("sales notes keep the latest ask and drop the signature and older thread", () => {
   const ask = latestAsk(`${CUSTOMER_BODY}\n\nOn Monday, Matt wrote:\n> old question`);
   assert.equal(ask, `Can we get a price for 1.5 B 22ga - G-60. 4,000 sq ft of "B" decking Galvanized. Job address for delivery. 820 Highway 7, Holly Springs, MS 38635.`);
-  assert.equal(latestAsk("Please price the deck.\n\nThanks,\nDavid Garvey\nCell 330-391-4623"), "Please price the deck.");
+  assert.equal(latestAsk("Please price the deck.\n\nThanks,\nDavid Garvey\nCell 330-391-4623"), "Please price the deck.\n\nThanks,");
+  const forwarded = `--------- Forwarded message ---------
+From: Matt Weiss <matt.weiss@odonnellmetaldeck.com>
+Date: Thu, 17 Dec 2026 at 19:30
+Subject: FW: Quote request
+To: Muhammad Sultan <sultandogar2003@gmail.com>, Ali Hamza <ali946484@gmail.com>
+
+Another example
+
+From: Charles PIZANIAS <pizanias@att.net>
+Sent: Wednesday, December 16, 2026 6:07 PM
+To: Matt Weiss <matt.weiss@odonnellmetaldeck.com>
+Subject: Quote request
+
+Hi Matt,
+
+Hope all is well.
+Looking for a quote for 10,907 sq ft of 20 gauge galvanized b decking 3'x12'
+
+This is for a job in Louisiana.
+
+What would the leadtime be as well?
+
+Thanks
+Charlie Pizanias
+P&L Metalcrafts, LLC
+Cell-330-501-9622
+Sent from my iPhone`;
+  const want = "Hi Matt,\n\nHope all is well.\nLooking for a quote for 10,907 sq ft of 20 gauge galvanized b decking 3'x12'\n\nThis is for a job in Louisiana.\n\nWhat would the leadtime be as well?\n\nThanks";
+  assert.equal(latestAsk(forwarded), want);
+  assert.equal(latestAsk(splitForwarded(forwarded).customerText), want);
+  assert.equal(latestAsk(forwarded.replace(/\n/g, " ")).replace(/\s+/g, " "), want.replace(/\s+/g, " "));
+});
+await t("state names and abbreviations become the two-letter form", () => {
+  assert.equal(shortState("Louisiana"), "LA");
+  assert.equal(shortState("la"), "LA");
+  assert.equal(shortState("Illinois"), "IL");
+  assert.equal(shortState("oh"), "OH");
 });
 await t("FW: and RE: are removed from the subject", () => assert.equal(stripReplyPrefix("FW: RE: Holly Spring"), "Holly Spring"));
 
@@ -341,7 +378,7 @@ await t("a PDF answer with all address parts null leaves the email address", asy
 await t("PDF answer has city, state and ZIP but no street: a warning says so, with what the model quoted", async () => {
   const raw = { ...rawCase1(), job_address: { street: null, city: null, state: null, zip: null } }; // no email address, so a blank street is clear
   const r = await run(await withPdf(), raw, titleBlock({ city: "Palatine", state: "Illinois", zip: "60067", evidence: "196 E ILLINOIS AVE, PALATINE, ILLINOIS, 60067" }));
-  assert.deepEqual(addrOf(r), { street: "", city: "Palatine", state: "Illinois", zip: "60067" });
+  assert.deepEqual(addrOf(r), { street: "", city: "Palatine", state: "IL", zip: "60067" });
   const w = r.warnings.find((x) => /has no street/.test(x));
   assert.ok(w, "must warn about the missing street");
   assert.match(w, /196 E ILLINOIS AVE/); // the quote helps to see that the street was printed

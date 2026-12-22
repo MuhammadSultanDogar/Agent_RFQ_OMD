@@ -8,7 +8,7 @@
 //  6. Fill the fields (code, spec Section 5 and 6)
 import { splitForwarded, findCustomerEmail, findSalesRep, stripReplyPrefix, isOmdAddress } from "./forward.js";
 import { isPdf } from "./emailParser.js";
-import { decideOrderType, buildRecord, todayIso, dayName, norm, stripExt } from "./rules.js";
+import { decideOrderType, buildRecord, todayIso, dayName, norm, stripExt, shortState } from "./rules.js";
 import { readEmailFacts, cleanFacts, EMPTY_FACTS } from "./facts.js";
 import { extractTitleBlock } from "../extract.js";
 
@@ -26,7 +26,7 @@ function pdfAddressOf(r, file, warnings) {
   const address = {
     street: clean(a.street),
     city: clean(a.city),
-    state: state && /^[a-z]{2}$/i.test(state) ? state.toUpperCase() : state,
+    state: shortState(state),
     zip: clean(a.zip),
   };
   const printed = clean(a.evidence) ? ` The model quoted: "${clean(a.evidence)}".` : "";

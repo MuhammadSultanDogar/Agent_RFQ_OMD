@@ -150,7 +150,24 @@ function pickJobName(orderType, { pdf, facts, subject }) {
 
 // ---------- job address: PDF title block first, then the email ----------
 const ADDR_KEYS = ["street", "city", "state", "zip"];
-const addrNorm = (k, v) => (k === "zip" ? String(v || "").replace(/\D/g, "").slice(0, 5) : norm(v));
+const STATE_NAME = {
+  alabama: "AL", alaska: "AK", arizona: "AZ", arkansas: "AR", california: "CA", colorado: "CO", connecticut: "CT",
+  delaware: "DE", florida: "FL", georgia: "GA", hawaii: "HI", idaho: "ID", illinois: "IL", indiana: "IN", iowa: "IA",
+  kansas: "KS", kentucky: "KY", louisiana: "LA", maine: "ME", maryland: "MD", massachusetts: "MA", michigan: "MI",
+  minnesota: "MN", mississippi: "MS", missouri: "MO", montana: "MT", nebraska: "NE", nevada: "NV", "new hampshire": "NH",
+  "new jersey": "NJ", "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", ohio: "OH",
+  oklahoma: "OK", oregon: "OR", pennsylvania: "PA", "rhode island": "RI", "south carolina": "SC", "south dakota": "SD",
+  tennessee: "TN", texas: "TX", utah: "UT", vermont: "VT", virginia: "VA", washington: "WA", "west virginia": "WV",
+  wisconsin: "WI", wyoming: "WY", "district of columbia": "DC", "washington dc": "DC", "washington d c": "DC",
+};
+/** Job State is always the two-letter form: "Louisiana" and "la" both become "LA". */
+export function shortState(raw) {
+  const s = String(raw || "").trim().replace(/\./g, "").replace(/\s+/g, " ");
+  if (!s) return "";
+  if (/^[a-z]{2}$/i.test(s)) return s.toUpperCase();
+  return STATE_NAME[s.toLowerCase()] || s;
+}
+const addrNorm = (k, v) => (k === "zip" ? String(v || "").replace(/\D/g, "").slice(0, 5) : k === "state" ? shortState(v) : norm(v));
 const addrText = (a) => ADDR_KEYS.map((k) => a?.[k]).filter(Boolean).join(", ");
 
 /**
@@ -162,29 +179,30 @@ const addrText = (a) => ADDR_KEYS.map((k) => a?.[k]).filter(Boolean).join(", ");
  * Returns { addr, from: {street|city|state|zip: "pdf"|"email"|""}, warnings }.
  */
 export function mergeJobAddress(pdfAddr, emailAddr) {
-  const e = emailAddr || {};
+  const e = { ...(emailAddr || {}), state: shortState(emailAddr?.state) };
+  const pdfNorm = pdfAddr ? { ...pdfAddr, state: shortState(pdfAddr.state) } : null;
   const from = {};
   const warnings = [];
-  const pdfHas = !!pdfAddr && ADDR_KEYS.some((k) => pdfAddr[k]);
+  const pdfHas = !!pdfNorm && ADDR_KEYS.some((k) => pdfNorm[k]);
   if (!pdfHas) {
     const addr = {};
     for (const k of ADDR_KEYS) { addr[k] = e[k] || ""; from[k] = e[k] ? "email" : ""; }
     return { addr, from, warnings };
   }
   const emailHas = ADDR_KEYS.some((k) => e[k]);
-  const shared = ADDR_KEYS.filter((k) => pdfAddr[k] && e[k]);
-  const sameCity = emailHas && shared.length > 0 && shared.every((k) => addrNorm(k, pdfAddr[k]) === addrNorm(k, e[k]));
+  const shared = ADDR_KEYS.filter((k) => pdfNorm[k] && e[k]);
+  const sameCity = emailHas && shared.length > 0 && shared.every((k) => addrNorm(k, pdfNorm[k]) === addrNorm(k, e[k]));
   const addr = {};
   let emailLeft = false; // an email part that was not used
   for (const k of ADDR_KEYS) {
-    if (pdfAddr[k]) { addr[k] = pdfAddr[k]; from[k] = "pdf"; }
+    if (pdfNorm[k]) { addr[k] = pdfNorm[k]; from[k] = "pdf"; }
     else if (sameCity && e[k]) { addr[k] = e[k]; from[k] = "email"; }
     else { addr[k] = ""; from[k] = ""; if (e[k]) emailLeft = true; }
   }
   // Tell the user when the email gave an address part that was not used.
-  const differs = emailHas && shared.some((k) => addrNorm(k, pdfAddr[k]) !== addrNorm(k, e[k]));
+  const differs = emailHas && shared.some((k) => addrNorm(k, pdfNorm[k]) !== addrNorm(k, e[k]));
   if (differs || emailLeft) {
-    warnings.push(`The email also gives an address (${addrText(e)}). The PDF title block address (${addrText(pdfAddr)}) was used. The two were not mixed. Check the address.`);
+    warnings.push(`The email also gives an address (${addrText(e)}). The PDF title block address (${addrText(pdfNorm)}) was used. The two were not mixed. Check the address.`);
   }
   return { addr, from, warnings };
 }
