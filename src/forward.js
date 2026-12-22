@@ -98,7 +98,12 @@ export function findCustomerEmail(fwd) {
 }
 
 const THREAD_START = /^(on\b.+\bwrote:\s*|-{2,}\s*(original|forwarded) message\s*-{2,}|_{5,}|begin forwarded message:?)$/i;
-const ASK_WORD = /\b(quote|price|pricing|please|rfq|deck|joist|square|sq\.?\s*ft|gauge|sheet|lead\s*time)\b/i;
+const ASK_WORD = /\b(quote|price|pricing|please|rfq|deck|decking|joist|joists|square|sq\.?\s*ft|gauge|sheet|sheets|pieces?|lead\s*time)\b/i;
+const CLOSE_RE = /^(thanks|thank you|best regards|kind regards|regards|sincerely|cheers|respectfully)\b[,!.]*/i;
+const CONTACT_RE = /[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}|\b(?:cell|office|phone|mobile|tel|fax|direct)\b[:.\s-]*\d|\d{3}[-.\s]?\d{3}[-.\s]?\d{4}/i;
+const SALUTE_RE = /^(?:hi|hello|hey|dear|good morning|good afternoon|good evening)\b/i;
+const PLEASANTRY_RE = /^(?:hope (?:all is well|you(?:'re| are) (?:well|doing well)|this (?:email|message) finds you well)|how are you)\b[.!?]*$/i;
+const NAME_LINE_RE = /^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?,$/;
 
 function headerBlockAt(lines, i) {
   if (!/^\s*from:\s+\S/i.test(lines[i])) return false;
@@ -120,19 +125,86 @@ function breakHeaders(text) {
 }
 
 function closingOf(line) {
-  const m = String(line || "").trim().match(/^(thanks|thank you|best regards|kind regards|regards|sincerely|cheers|respectfully)\b[,!.]*/i);
+  const t = String(line || "").trim();
+  const m = t.match(CLOSE_RE);
   if (!m) return "";
-  const rest = line.trim().slice(m[0].length).trim();
-  if (!rest) return line.trim();
-  if (rest.length <= 40 && !ASK_WORD.test(rest)) return m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+  const rest = t.slice(m[0].length).trim();
+  if (!rest) return t;
+  if (rest.length <= 40 && !ASK_WORD.test(rest) && !/\d/.test(rest)) return m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
   return "";
+}
+
+function closeInfo(line) {
+  const t = String(line || "").trim();
+  const m = t.match(CLOSE_RE);
+  if (!m) return null;
+  return { raw: t, close: closingOf(t) || t, rest: t.slice(m[0].length).trim() };
+}
+
+function isIdentityToken(raw) {
+  const tok = String(raw || "").replace(/[,;:.]+$/g, "");
+  if (!tok) return false;
+  if (/^(thanks|thank|you|regards|sincerely|cheers|respectfully|best|kind)$/i.test(tok)) return false;
+  if (/\d/.test(tok) || /['"]/.test(tok)) return false;
+  if (/^(llc|inc|corp|ltd|co|lp)\.?$/i.test(tok)) return true;
+  if (/^[A-Z](?:&[A-Z])+$/.test(tok)) return true;
+  if (/^(field|bid|group|purchaser|estimator|manager|director|coordinator|president|owner|sales|project|roofing|industrial|metalcrafts)$/i.test(tok)) return true;
+  return /^[A-Z][a-z'’-]+$/.test(tok);
+}
+
+function isSignatureLine(line) {
+  const t = String(line || "").trim();
+  if (!t) return false;
+  if (CONTACT_RE.test(t) || /^sent from my /i.test(t) || /^--\s*$/.test(t)) return true;
+  if (/^[A-Za-z .'-]+,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?$/.test(t)) return true;
+  if (/\d/.test(t) || ASK_WORD.test(t) || t.length > 60) return false;
+  if (/[.!?]/.test(t) && t.split(/\s+/).length > 4) return false;
+  const words = t.replace(/,/g, " ").split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 6 && words.every(isIdentityToken);
 }
 
 function looksLikeSignature(lines) {
   const text = lines.join("\n");
   if (ASK_WORD.test(text)) return false;
-  const contact = lines.some((l) => /@|\d{3}[-.\s]?\d{3}[-.\s]?\d{4}|^(cell|office|phone|mobile|tel|fax|direct)\b/i.test(l));
+  const contact = lines.some((l) => CONTACT_RE.test(l) || /@|\d{3}[-.\s]?\d{3}[-.\s]?\d{4}|^(cell|office|phone|mobile|tel|fax|direct)\b/i.test(l));
   return contact && lines.every((l) => l.length <= 70);
+}
+
+function stripTrailingIdentity(text) {
+  const parts = String(text || "").trim().split(/\s+/).filter(Boolean);
+  let i = parts.length;
+  let sawName = false;
+  while (i > 0 && isIdentityToken(parts[i - 1])) {
+    if (/^[A-Z][a-z'’-]+$/.test(parts[i - 1].replace(/[,;:.]+$/g, ""))) sawName = true;
+    i--;
+  }
+  if (!sawName) return String(text || "").trim();
+  return parts.slice(0, i).join(" ").replace(/[\s,;:|-]+$/, "").trim();
+}
+
+function stripInlineSignature(text) {
+  const src = String(text || "").trim();
+  const m = CONTACT_RE.exec(src);
+  if (!m) return src;
+  const head = src.slice(0, m.index).replace(/[\s,;:|-]+$/, "").trim();
+  return stripTrailingIdentity(head) || head;
+}
+
+function stripGreeting(text) {
+  let lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  while (lines.length) {
+    const line = lines[0].trim();
+    if (!line) { lines.shift(); continue; }
+    if ((SALUTE_RE.test(line) && line.length <= 40 && !ASK_WORD.test(line)) || NAME_LINE_RE.test(line) || PLEASANTRY_RE.test(line)) {
+      lines.shift();
+      continue;
+    }
+    break;
+  }
+  let t = lines.join("\n").trim();
+  t = t.replace(/^(?:(?:hi|hello|hey|dear|good morning|good afternoon|good evening)\b[,!.]?\s+)?(?:[A-Z][a-z]{1,20}(?:\s+[A-Z][a-z]{1,20})?,\s+)/, "");
+  t = t.replace(/^(?:hope (?:all is well|you(?:'re| are) (?:well|doing well)|this (?:email|message) finds you well)|how are you)\b[.!?]?\s+/i, "");
+  return t.trim();
 }
 
 function stripSignature(lines) {
@@ -143,27 +215,42 @@ function stripSignature(lines) {
   }
   let body = lines.slice(0, end);
   while (body.length && !body[body.length - 1].trim()) body.pop();
+
+  let closeAt = -1;
   for (let i = 0; i < body.length; i++) {
-    const close = closingOf(body[i]);
-    if (!close) continue;
-    return [...body.slice(0, i), close].join("\n").trim();
+    if (closeInfo(body[i])) { closeAt = i; break; }
   }
-  let blank = -1;
-  for (let i = body.length - 1; i >= 0; i--) {
-    if (!body[i].trim()) { blank = i; break; }
+  if (closeAt >= 0) {
+    const info = closeInfo(body[closeAt]);
+    const kept = body.slice(0, closeAt);
+    const restIsAsk = info.rest && !isSignatureLine(info.rest) && (info.rest.length > 40 || /\d/.test(info.rest) || ASK_WORD.test(info.rest));
+    kept.push(restIsAsk ? info.raw : (info.rest ? info.close : info.raw));
+    if (restIsAsk || !info.rest) {
+      for (let i = closeAt + 1; i < body.length; i++) {
+        if (!body[i].trim()) { kept.push(body[i]); continue; }
+        if (isSignatureLine(body[i])) break;
+        kept.push(body[i]);
+      }
+    }
+    body = kept;
+    while (body.length && !body[body.length - 1].trim()) body.pop();
+  } else {
+    let blank = -1;
+    for (let i = body.length - 1; i >= 0; i--) {
+      if (!body[i].trim()) { blank = i; break; }
+    }
+    if (blank > 0) {
+      const tail = body.slice(blank + 1).map((l) => l.trim()).filter(Boolean);
+      const head = body.slice(0, blank).join("\n").trim();
+      if (head && tail.length && tail.length <= 8 && looksLikeSignature(tail)) body = body.slice(0, blank);
+    } else {
+      while (body.length > 1 && isSignatureLine(body[body.length - 1])) body.pop();
+    }
   }
-  if (blank > 0) {
-    const tail = body.slice(blank + 1).map((l) => l.trim()).filter(Boolean);
-    const head = body.slice(0, blank).join("\n").trim();
-    if (head && tail.length && tail.length <= 8 && looksLikeSignature(tail)) body = body.slice(0, blank);
-  }
+
   let text = body.join("\n").trim();
   text = text.replace(/\s*sent from my [\s\S]*$/i, "").trim();
-  const inline = text.match(/^(.*\b(?:thanks|thank you))\b([\s\S]*)$/i);
-  if (inline && /\b(cell|phone|mobile|llc|inc|corp)\b|\d{3}[-.\s]?\d{3}[-.\s]?\d{4}/i.test(inline[2])) {
-    text = inline[1].trim();
-  }
-  return text;
+  return stripInlineSignature(text);
 }
 
 function isForwardNote(text) {
@@ -175,7 +262,8 @@ function isForwardNote(text) {
 
 /**
  * The latest customer ask.
- * Forward headers, older thread, and the signature are left out. A closing such as "Thanks" stays.
+ * Forward headers, older thread, opening greeting, and the signature are left out.
+ * A closing such as "Thanks" stays, and so does a material line that follows it.
  */
 export function latestAsk(text) {
   const lines = breakHeaders(text).split("\n");
@@ -201,8 +289,8 @@ export function latestAsk(text) {
   }
   flush();
   if (!bodies.length) return "";
-  if (isForwardNote(bodies[0]) && bodies[1]) return bodies[1];
-  return bodies[0];
+  const picked = isForwardNote(bodies[0]) && bodies[1] ? bodies[1] : bodies[0];
+  return stripGreeting(picked);
 }
 
 /**

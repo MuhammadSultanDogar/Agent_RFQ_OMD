@@ -119,10 +119,23 @@ Charlie Pizanias
 P&L Metalcrafts, LLC
 Cell-330-501-9622
 Sent from my iPhone`;
-  const want = "Hi Matt,\n\nHope all is well.\nLooking for a quote for 10,907 sq ft of 20 gauge galvanized b decking 3'x12'\n\nThis is for a job in Louisiana.\n\nWhat would the leadtime be as well?\n\nThanks";
+  const want = "Looking for a quote for 10,907 sq ft of 20 gauge galvanized b decking 3'x12'\n\nThis is for a job in Louisiana.\n\nWhat would the leadtime be as well?\n\nThanks";
   assert.equal(latestAsk(forwarded), want);
   assert.equal(latestAsk(splitForwarded(forwarded).customerText), want);
   assert.equal(latestAsk(forwarded.replace(/\n/g, " ")).replace(/\s+/g, " "), want.replace(/\s+/g, " "));
+  const dantzler = `Matt, I need a quote for the below. I need it delivered by 12/17/2026 or delivered on 01/04/2027 as we go on break at this jobsite for Christmas on the 18th until the 3rd. Thanks, 135 pieces of decking @ 25'-0" x 36"W 1.5" COMP 22 G-60 Kevin Dantzler Field Purchaser Bid Group kevin.dantzler@bidgroup.ca Office 843-563-7070 ext. 52102 St George SC 29477`;
+  const dantzlerWant = `I need a quote for the below. I need it delivered by 12/17/2026 or delivered on 01/04/2027 as we go on break at this jobsite for Christmas on the 18th until the 3rd. Thanks, 135 pieces of decking @ 25'-0" x 36"W 1.5" COMP 22 G-60`;
+  assert.equal(latestAsk(dantzler), dantzlerWant);
+  assert.equal(latestAsk(`Matt,
+I need a quote for the below. I need it delivered by 12/17/2026 or delivered on 01/04/2027 as we go on break at this jobsite for Christmas on the 18th until the 3rd.
+Thanks,
+135 pieces of decking @ 25'-0" x 36"W 1.5" COMP 22 G-60
+Kevin Dantzler
+Field Purchaser
+Bid Group
+kevin.dantzler@bidgroup.ca
+Office 843-563-7070 ext. 52102
+St George SC 29477`).replace(/\s+/g, " "), dantzlerWant);
 });
 await t("state names and abbreviations become the two-letter form", () => {
   assert.equal(shortState("Louisiana"), "LA");

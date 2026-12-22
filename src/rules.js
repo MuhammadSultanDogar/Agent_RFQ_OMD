@@ -269,7 +269,7 @@ export function buildRecord({ orderType, facts, pdf, pdfAddress, msg, fwd, custo
     row("Construction Type", "", "blank"),
     row("(D) Level / (J) Level", "", "blank"),
     row("Bid Documents", files.length ? `${files.length} file${files.length > 1 ? "s" : ""}: ${files.join(", ")}` : "", "rule", "All files. The sales team moves them later."),
-    row("Sales Notes", latestAsk(fwd.customerText), "stated", "Latest ask from the email. Signature and older thread are left out."),
+    row("Sales Notes", latestAsk(fwd.customerText), "stated", "Latest ask from the email. Greeting, signature and older thread are left out."),
   ];
   if (mat && !contract) job.push(row("Material (for the sales team)", mat, "inferred", "Built from the email text in the material format."));
 
