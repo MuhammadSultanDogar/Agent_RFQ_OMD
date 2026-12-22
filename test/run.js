@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { PDFDocument } from "pdf-lib";
 import { firstPages } from "../extract.js";
-import { splitForwarded, findCustomerEmail, findSalesRep, stripReplyPrefix } from "../src/forward.js";
+import { splitForwarded, findCustomerEmail, findSalesRep, stripReplyPrefix, latestAsk } from "../src/forward.js";
 import { buildMessage, parseEmailFile } from "../src/emailParser.js";
 import { decideOrderType, addBusinessDays, normalizePhone, descriptiveSubject, materialString, computeDates, mergeJobAddress } from "../src/rules.js";
 import { cleanFacts, EMPTY_FACTS } from "../src/facts.js";
@@ -82,6 +82,16 @@ await t("sales rep from the text when there is no From address; shared mailbox i
   const r = findSalesRep({}, "Reply to ai-sales@odonnellmetaldeck.com\nFrom: Weiss, Matt <matt@odonnellmetaldeck.com>");
   assert.equal(r.email, "matt@odonnellmetaldeck.com");
   assert.equal(r.name, "Matt Weiss");
+});
+await t("recipient email on the roster is the sales rep", () => {
+  const r = findSalesRep({ recipients: ["ai-sales@odonnellmetaldeck.com", "josh@tombari.net"], from: { name: "Matt Weiss", address: "matt.weiss@odonnellmetaldeck.com" } }, "");
+  assert.equal(r.name, "Josh Comfort");
+  assert.equal(r.email, "josh@tombari.net");
+});
+await t("sales notes keep the latest ask and drop the signature and older thread", () => {
+  const ask = latestAsk(`${CUSTOMER_BODY}\n\nOn Monday, Matt wrote:\n> old question`);
+  assert.equal(ask, `Can we get a price for 1.5 B 22ga - G-60. 4,000 sq ft of "B" decking Galvanized. Job address for delivery. 820 Highway 7, Holly Springs, MS 38635.`);
+  assert.equal(latestAsk("Please price the deck.\n\nThanks,\nDavid Garvey\nCell 330-391-4623"), "Please price the deck.");
 });
 await t("FW: and RE: are removed from the subject", () => assert.equal(stripReplyPrefix("FW: RE: Holly Spring"), "Holly Spring"));
 
@@ -198,7 +208,8 @@ await t("TEST CASE 1 from the spec (Holly Springs)", async () => {
   assert.equal(val(r, "Bid Date"), "");
   assert.equal(val(r, "Estimate Due"), "");
   assert.equal(val(r, "Sales Rep"), "Matt Weiss");
-  assert.ok(val(r, "Sales Notes").startsWith("Can we get a price"));
+  assert.equal(val(r, "Sales Notes"), "Can we get a price for 1.5 B 22ga - G-60. 4,000 sq ft of \"B\" decking Galvanized. Job address for delivery. 820 Highway 7, Holly Springs, MS 38635.");
+  assert.doesNotMatch(val(r, "Sales Notes"), /David Garvey/);
   assert.equal(val(r, "Building Type"), ""); // never set by the agent
 });
 
@@ -380,11 +391,10 @@ await t("sends only writable Jobs-sheet values and holds the rest", async () => 
   assert.equal(payload["1000194"], "Matt");
   assert.equal(payload["1003599"], "LA");
   assert.equal(payload["1004137"], "Deck");
-  assert.equal(payload["1000236"], undefined);
-  assert.deepEqual(sent, ["Job Name", "Order Type", "Sales Stage", "Scope", "Pick-Up / Delivery", "Sales Rep", "Sales Office", "Sales Substage"]);
-  for (const name of ["Sales Notes", "Job Address: Street"]) {
-    assert.ok(skipped.some((item) => item.field === name), name);
-  }
+  assert.equal(payload["1000236"], "Please price this.");
+  assert.deepEqual(sent, ["Job Name", "Order Type", "Sales Stage", "Scope", "Sales Notes", "Pick-Up / Delivery", "Sales Rep", "Sales Office", "Sales Substage"]);
+  assert.ok(skipped.some((item) => item.field === "Job Address: Street"));
+  assert.ok(!skipped.some((item) => item.field === "Sales Notes"));
 });
 await t("returns the job URL from field 1001200", async () => {
   const reply = {
@@ -392,17 +402,28 @@ await t("returns the job URL from field 1001200", async () => {
     ragicId: 99786,
     data: { "1001200": "https://na3.ragic.com/odonnellmetaldeck/sales2/2/99786" },
   };
+  let createUrl = "";
   const out = await createRagicJob({ "Job Name": "API Test Job" }, {
     env: { RAGIC_JOBS_URL: "https://example.test/odonnellmetaldeck/toolkit/12", RAGIC_API_KEY: "test-key" },
-    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify(reply) }),
+    fetchImpl: async (url) => {
+      createUrl = String(url);
+      return { ok: true, status: 200, text: async () => JSON.stringify(reply) };
+    },
   });
   assert.equal(out.ragicId, 99786);
   assert.equal(out.jobUrl, "https://na3.ragic.com/odonnellmetaldeck/sales2/2/99786");
+  assert.match(createUrl, /doFormula=true/);
+  assert.match(createUrl, /doDefaultValue=true/);
+  assert.match(createUrl, /doLinkLoad=true/);
   const bad = await createRagicJob({ "Job Name": "API Test Job" }, {
     env: { RAGIC_JOBS_URL: "https://example.test/odonnellmetaldeck/toolkit/12", RAGIC_API_KEY: "test-key" },
     fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ status: "SUCCESS", ragicId: 1, data: { "1001200": "javascript:alert(1)" } }) }),
   });
   assert.equal(bad.jobUrl, "");
+  await assert.rejects(() => createRagicJob({ "Job Name": "API Test Job" }, {
+    env: { RAGIC_JOBS_URL: "https://example.test/odonnellmetaldeck/toolkit/12", RAGIC_API_KEY: "test-key" },
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ status: "INVALID", msg: "Field Pick-Up / Delivery contains empty value" }) }),
+  }), /Pick-Up/);
 });
 await t("phone queries use dashes", () => {
   assert.equal(dashedPhone("8132287728"), "813-228-7728");
@@ -423,6 +444,7 @@ await t("company lookup tries email, then dashed phones, and reads the company l
     Phone: "",
     ID: "C-39387",
     "Auto-ID": "40848",
+    "Sales Office": "OMD Spokane",
   };
   const out = await findCompany({
     email: "lramirez@monarchmachineandtool.com",
@@ -441,6 +463,7 @@ await t("company lookup tries email, then dashed phones, and reads the company l
   assert.equal(out.company.id, "Monarch Machine and Tool | C-39387");
   assert.equal(out.company.url, "https://na3.ragic.com/odonnellmetaldeck/sales2/1/33718");
   assert.equal(out.contact.id, "Leo Ramirez | 40848");
+  assert.equal(out.salesOffice, "OMD Spokane");
   assert.equal(calls.length, 1);
   assert.match(calls[0], /where=1000127/);
 

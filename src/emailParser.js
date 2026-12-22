@@ -27,9 +27,11 @@ export function htmlToText(html) {
 async function parseEml(buf) {
   const m = await simpleParser(buf);
   const f = m.from?.value?.[0] || {};
+  const people = (list) => (list?.value || []).map((v) => String(v.address || "").toLowerCase()).filter(Boolean);
   return {
     subject: m.subject || "",
     from: { name: f.name || "", address: (f.address || "").toLowerCase() },
+    recipients: [...people(m.to), ...people(m.cc)],
     date: m.date || null,
     text: (m.text || htmlToText(m.html)).trim(),
     attachments: (m.attachments || [])
@@ -47,9 +49,13 @@ function parseMsg(buf) {
   let address = d.senderSmtpAddress || (String(d.senderEmail || "").includes("@") ? d.senderEmail : "");
   if (!address && d.headers) address = (String(d.headers).match(/^From:.*?([\w.%+'-]+@[\w.-]+\.\w+)/im) || [])[1] || "";
   const html = d.bodyHtml || (d.html ? Buffer.from(d.html).toString("utf8") : "");
+  const recipients = (d.recipients || [])
+    .map((r) => String(r.smtpAddress || r.email || "").toLowerCase())
+    .filter((addr) => addr.includes("@"));
   return {
     subject: d.subject || "",
     from: { name: d.senderName || "", address: address.toLowerCase() },
+    recipients,
     date: null,
     text: (d.body || htmlToText(html)).trim(),
     attachments: (d.attachments || [])
@@ -109,7 +115,7 @@ export async function buildMessage({ files = [], text = "", subject = "" }) {
     msg = await parseEmailFile(emailFiles[0].buffer, emailFiles[0].originalname);
     if (text.trim()) notes.push("Pasted text was ignored because an email file was dropped.");
   } else {
-    msg = { subject, from: { name: "", address: "" }, date: null, text: text.trim(), attachments: [] };
+    msg = { subject, from: { name: "", address: "" }, recipients: [], date: null, text: text.trim(), attachments: [] };
   }
   for (const f of others) {
     msg.attachments.push({ filename: f.originalname, contentType: f.mimetype || guessType(f.originalname), content: f.buffer });

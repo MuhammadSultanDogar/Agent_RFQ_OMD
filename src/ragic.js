@@ -2,7 +2,7 @@
 // Field ids are from the Jobs sheet schema (sheet index 12).
 // A value is sent only when that field is writable and the value is one of the sheet's options.
 // Company and contact are links. The UI sends the link text found on the Contacts sheet.
-// Other link, computed, and read-only fields are still held back.
+// Other link and computed fields are still held back. Sales Notes is sent even though the sheet marks it read-only.
 
 const SELECT = {
   "Order Type": { id: "1000174", options: ["Yard Order", "Special Order", "Contract Order"] },
@@ -20,10 +20,10 @@ const TEXT = {
   "Pick-Up / Delivery": "1000176",
   "Company-ID": "1000167",
   "Contact-ID": "1000158",
+  "Sales Notes": "1000236",
 };
 
 const HELD = {
-  "Sales Notes": "Sales Notes is read-only on this sheet.",
   "Job Address: Street": "The job street on this sheet is a computed field.",
   "Job Address: City": "The job city on this sheet is a computed field.",
   "Job State": "The job state on this sheet is a computed field.",
@@ -43,6 +43,15 @@ export function ragicEndpoint(raw) {
   if (!parts.some((p) => p === "api" || p.startsWith("api="))) parts.push("api");
   if (!parts.some((p) => p.startsWith("v="))) parts.push("v=3");
   u.search = parts.join("&");
+  return u.toString();
+}
+
+/** Create URL. Ragic recalculates formulas, loads defaults, and runs link-and-load. */
+export function ragicCreateEndpoint(raw) {
+  const u = new URL(ragicEndpoint(raw));
+  u.searchParams.set("doFormula", "true");
+  u.searchParams.set("doDefaultValue", "true");
+  u.searchParams.set("doLinkLoad", "true");
   return u.toString();
 }
 
@@ -100,7 +109,7 @@ export async function createRagicJob(fields, { fetchImpl = fetch, env = process.
   }
   let res;
   try {
-    res = await fetchImpl(ragicEndpoint(url), {
+    res = await fetchImpl(ragicCreateEndpoint(url), {
       method: "POST",
       headers: {
         Authorization: `Basic ${key}`,
@@ -119,7 +128,7 @@ export async function createRagicJob(fields, { fetchImpl = fetch, env = process.
   const text = await res.text();
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text.slice(0, 500) }; }
-  if (!res.ok || data.status === "ERROR" || data.status === "FAILURE") {
+  if (!res.ok || (data.status && data.status !== "SUCCESS")) {
     const err = new Error(data.msg || data.message || data.raw || "Ragic rejected the job.");
     err.statusCode = res.status >= 400 ? res.status : 502;
     err.skipped = built.skipped;
@@ -183,7 +192,12 @@ function contactOf(rec) {
     url: httpsUrl(fieldOf(rec, "ContactURL", "1001508")),
     email: fieldOf(rec, "Email", "1000127").toLowerCase(),
     phone: fieldOf(rec, "Phone", "1000126"),
+    salesOffice: fieldOf(rec, "Sales Office", "1004773").split("|")[0].trim(),
   };
+}
+
+function salesOfficeOf(rec) {
+  return fieldOf(rec, "Sales Office", "1004773").split("|")[0].trim();
 }
 
 async function ragicGet(url, key, fetchImpl) {
@@ -244,7 +258,8 @@ export async function findCompany(query, { fetchImpl = fetch, env = process.env 
     }
     const company = companyOf(rows[0]);
     const contact = rows.length === 1 ? contactOf(rows[0]) : null;
-    return { found: true, matchedBy, tried, company, contact, matches: rows.length };
+    const salesOffice = salesOfficeOf(rows[0]);
+    return { found: true, matchedBy, tried, company, contact, salesOffice, matches: rows.length };
   }
   return { found: false, tried };
 }

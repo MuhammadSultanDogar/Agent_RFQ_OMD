@@ -1,6 +1,6 @@
 // OMD rules from Matt's RFQ-AGENT-SPEC.md (Draft 1, 2026-12-03). Plain code. No AI.
 // The AI only reports facts it found in the email. These rules decide what goes in each field.
-import { stripReplyPrefix } from "./forward.js";
+import { stripReplyPrefix, latestAsk } from "./forward.js";
 
 export const FREE_MAIL = new Set([
   "gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "hotmail.com", "outlook.com", "live.com", "msn.com", "aol.com",
@@ -250,7 +250,7 @@ export function buildRecord({ orderType, facts, pdf, pdfAddress, msg, fwd, custo
     row("Construction Type", "", "blank"),
     row("(D) Level / (J) Level", "", "blank"),
     row("Bid Documents", files.length ? `${files.length} file${files.length > 1 ? "s" : ""}: ${files.join(", ")}` : "", "rule", "All files. The sales team moves them later."),
-    row("Sales Notes", fwd.customerText, "stated", "Customer email text."),
+    row("Sales Notes", latestAsk(fwd.customerText), "stated", "Latest ask from the email. Signature and older thread are left out."),
   ];
   if (mat && !contract) job.push(row("Material (for the sales team)", mat, "inferred", "Built from the email text in the material format."));
 

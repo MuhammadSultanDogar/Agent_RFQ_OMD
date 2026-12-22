@@ -3,6 +3,8 @@
 // 2. finds the customer's email address
 // 3. finds the sales rep (the OMD person who forwarded it)
 
+import { salesRepFromRecipient } from "./salesReps.js";
+
 export const EMAIL_RE = /[A-Z0-9._%+'-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/gi;
 
 // Matches odonnellmetaldeck and odonnelmetaldeck (one or two "l").
@@ -95,11 +97,65 @@ export function findCustomerEmail(fwd) {
   return { email: "", name: fromHdr.name || "", source: "" };
 }
 
+const THREAD_START = /^(on\b.+\bwrote:\s*|-{2,}\s*(original|forwarded) message\s*-{2,}|_{5,}|begin forwarded message:?)$/i;
+const CLOSE_LINE = /^(thanks|thank you|best|best regards|regards|sincerely|cheers|respectfully)[,!.]*$/i;
+const ASK_WORD = /\b(quote|price|pricing|need|please|rfq|deck|joist|square|sq\.?\s*ft|bid)\b/i;
+
+function headerBlockAt(lines, i) {
+  if (!/^\s*from:\s+\S/i.test(lines[i])) return false;
+  return lines.slice(i + 1, i + 6).some((l) => /^\s*(sent|date|to|subject)\s*:/i.test(l));
+}
+
+function looksLikeSignature(lines) {
+  const text = lines.join("\n");
+  if (ASK_WORD.test(text)) return false;
+  const contact = lines.some((l) => /@|\d{3}[-.\s]?\d{3}[-.\s]?\d{4}|^(cell|office|phone|mobile|tel|fax|direct)\b/i.test(l));
+  return contact && lines.every((l) => l.length <= 70);
+}
+
 /**
- * Sales rep = the OMD person who forwarded the email.
- * Uses the From address when it has odonnellmetaldeck in it. Else the first OMD address in the text.
+ * The latest ask in an email body.
+ * Drops older quoted thread, the signature, and lines that are only a closing.
+ */
+export function latestAsk(text) {
+  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0 && (THREAD_START.test(lines[i].trim()) || headerBlockAt(lines, i) || /^\s*>/.test(lines[i]))) {
+      end = i;
+      break;
+    }
+  }
+  let body = lines.slice(0, end);
+  let cut = body.length;
+  for (let i = 0; i < body.length; i++) {
+    const t = body[i].trim();
+    if (/^--\s*$/.test(t) || /^sent from my /i.test(t) || (i > 0 && CLOSE_LINE.test(t))) { cut = i; break; }
+  }
+  body = body.slice(0, cut);
+  while (body.length && !body[body.length - 1].trim()) body.pop();
+  let blank = -1;
+  for (let i = body.length - 1; i >= 0; i--) {
+    if (!body[i].trim()) { blank = i; break; }
+  }
+  if (blank > 0) {
+    const tail = body.slice(blank + 1).map((l) => l.trim()).filter(Boolean);
+    const head = body.slice(0, blank).join("\n").trim();
+    if (head && tail.length && tail.length <= 8 && looksLikeSignature(tail)) body = body.slice(0, blank);
+  }
+  return body.join("\n").trim();
+}
+
+/**
+ * Sales rep.
+ * The add-in sends the recipient addresses. The first one on the sales-rep roster wins.
+ * Else the OMD person who forwarded the email: the From address, or the first OMD address in the text.
  */
 export function findSalesRep(msg, fullText) {
+  for (const addr of msg.recipients || []) {
+    const hit = salesRepFromRecipient(addr);
+    if (hit) return hit;
+  }
   const ok = (a) => isOmdAddress(a) && !isSharedMailbox(a);
   const fromAddress = msg.from?.address || "";
   if (ok(fromAddress)) {

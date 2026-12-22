@@ -124,6 +124,7 @@ const form = (o = {}) => {
   f.append("subject", o.subject ?? "RFQ test");
   f.append("fromName", o.fromName ?? "Matt Weiss");
   f.append("fromEmail", o.fromEmail ?? "Matt.Weiss@odonnellmetaldeck.com");
+  if (o.recipientEmails) f.append("recipientEmails", o.recipientEmails);
   f.append("date", o.date ?? "2026-12-14T08:00:00Z");
   f.append("body", o.body ?? "Please quote this job. Plans attached.");
   f.append("requestId", o.requestId ?? "r1");
@@ -233,6 +234,13 @@ try {
       assert.equal(j.requestId, "r1");
       assert.equal(j.sales_rep.name, "Matt Weiss");
       assert.equal(j.subject, "Holly Spring Mississippi");
+      const roster = form({ body: "Hi", fromName: "Pat Lee", fromEmail: "pat@example.com", subject: "Holly Spring Mississippi" });
+      roster.append("recipientEmails", JSON.stringify(["josh@tombari.net"]));
+      const rosterRes = await fetch(`${real.url}/addin/extract`, { method: "POST", body: roster });
+      const rosterJson = await rosterRes.json();
+      assert.equal(rosterRes.status, 200, JSON.stringify(rosterJson));
+      assert.equal(rosterJson.sales_rep.name, "Josh Comfort");
+      assert.equal(rosterJson.job.find((r) => r.field === "Sales Rep").value, "Josh Comfort");
       const rep = j.job.find((r) => r.field === "Sales Rep");
       assert.equal(rep.value, "Matt Weiss");
       assert.ok(j.warnings.some((w) => /almost no text/.test(w)), "the pipeline must have skipped the AI step");

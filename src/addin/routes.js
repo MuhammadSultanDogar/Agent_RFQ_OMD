@@ -91,6 +91,16 @@ export function registerAddin(app, { processEmail = realProcessEmail, getBaseUrl
       // Same message builder as the paste page. Then add what only Outlook knows: who sent it and when.
       const msg = await buildMessage({ files, text, subject: str(b.subject, 1000) });
       msg.from = { name: str(b.fromName, 300), address: str(b.fromEmail, 320).trim().toLowerCase() };
+      let recipients = [];
+      if (b.recipientEmails) {
+        try { recipients = JSON.parse(b.recipientEmails); } catch {
+          return res.status(400).json({ error: "recipientEmails must be a JSON list of email addresses." });
+        }
+        if (!Array.isArray(recipients) || recipients.length > 40 || recipients.some((n) => typeof n !== "string")) {
+          return res.status(400).json({ error: "recipientEmails must be a JSON list of email addresses." });
+        }
+      }
+      msg.recipients = recipients.map((addr) => str(addr, 320).trim().toLowerCase()).filter(Boolean);
       const d = b.date ? new Date(b.date) : null;
       msg.date = d && !Number.isNaN(d.getTime()) ? d : null;
 

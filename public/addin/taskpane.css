@@ -30,9 +30,7 @@ a { color: #0550ae; }
 #out.tabbed.tab-company > .cols { display: grid; margin-top: 0; }
 #out.tabbed.tab-job .cols > section:nth-child(2),
 #out.tabbed.tab-company .cols > section:nth-child(1) { display: none; }
-#out.tabbed.tab-contract > .contract-wrap,
-#out.tabbed.tab-defaults > .defaults-wrap,
-#out.tabbed.tab-notes > .notes-wrap { display: block; margin-top: 0; }
-#out.tabbed.tab-more > .meta-line,
-#out.tabbed.tab-more > .warn,
-#out.tabbed.tab-more > details { display: block; }
+#out.tabbed.tab-job > .contract-wrap,
+#out.tabbed.tab-job > .defaults-wrap,
+#out.tabbed.tab-job > .notes-wrap,
+#out.tabbed.tab-job > .warn { display: block; margin-top: 12px; }

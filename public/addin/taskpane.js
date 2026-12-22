@@ -57,6 +57,21 @@
     if (e.code === "InvalidAttachmentId") return "Outlook no longer has this attachment. Select the email again.";
     return e.message || String(e.code || "unknown error");
   };
+  function recipientEmails(it) {
+    var out = [];
+    var add = function (addr) {
+      var e = String(addr || "").trim().toLowerCase();
+      if (e && out.indexOf(e) < 0) out.push(e);
+    };
+    try { add(Office.context.mailbox.userProfile && Office.context.mailbox.userProfile.emailAddress); } catch (e) { /* mailbox address not available */ }
+    var addPeople = function (list) {
+      if (!list || !list.length) return;
+      for (var i = 0; i < list.length; i++) add(list[i] && list[i].emailAddress);
+    };
+    addPeople(it.to);
+    addPeople(it.cc);
+    return out;
+  }
   function getBody(item) {
     return new Promise(function (resolve, reject) {
       item.body.getAsync(Office.CoercionType.Text, function (r) {
@@ -114,11 +129,7 @@
     var tabs = [{ id: "email", label: "Email" }];
     if (!out || !out.querySelector(".cols")) return tabs;
     tabs.push({ id: "job", label: "Job" });
-    tabs.push({ id: "company", label: "Company" });
-    if (out.querySelector(".contract-wrap")) tabs.push({ id: "contract", label: "Contract" });
-    if (out.querySelector(".defaults-wrap")) tabs.push({ id: "defaults", label: "Defaults" });
-    if (out.querySelector(".notes-wrap")) tabs.push({ id: "notes", label: "Notes" });
-    tabs.push({ id: "more", label: "More" });
+    tabs.push({ id: "company", label: "Ragic" });
     return tabs;
   }
   function refreshTabs() {
@@ -220,6 +231,7 @@
       form.append("subject", info.subject);
       form.append("fromName", info.fromName);
       form.append("fromEmail", info.fromEmail);
+      form.append("recipientEmails", JSON.stringify(recipientEmails(item)));
       form.append("date", info.date ? info.date.toISOString() : "");
       form.append("body", body);
       form.append("otherFiles", JSON.stringify(cls.others.map(function (a) { return a.name; })));
