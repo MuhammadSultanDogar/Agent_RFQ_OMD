@@ -39,6 +39,9 @@ th{background:#f6f8fa;width:170px;font-weight:600}
 .rstatus{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
 .rstatus.found{background:#ddf4e4;color:#116329;border-color:#82cfa0}
 .rstatus.missing{background:#fde7e9;color:#a40e26;border-color:#f1a6ae}
+.rstatus.loading{background:#f0f6ff;color:#0550ae;border-color:#9ec1f5}
+.spin{width:12px;height:12px;border:2px solid #9ec1f5;border-top-color:#0550ae;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 .create-btn{font-size:13px;font-weight:600;padding:4px 12px;min-height:28px}
 .btn-ok{background:#1a7f37;color:#fff;border-color:#1a7f37}
 .btn-missing{background:#f22a2a;color:#fff;border-color:#f22a2a}

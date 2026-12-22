@@ -118,13 +118,15 @@
   }
 
   function statusPill(state) {
+    if (state === "loading") return `<span class="rstatus loading"><span class="spin" aria-hidden="true"></span>Looking up in Ragic</span>`;
     const found = state === "found" || state === "created";
     const text = state === "created" ? "Created in Ragic" : found ? "Found in Ragic" : "Not found in Ragic";
     return `<span class="rstatus ${found ? "found" : "missing"}">${found ? CHECK : CROSS}${text}</span>`;
   }
   function partyHead(title, state, label) {
     const found = state === "found" || state === "created";
-    return `<div class="ragic-head"><div class="ragic-title"><h2>${title}</h2>${statusPill(state)}</div>${found ? "" : `<button type="button" class="create-btn btn-ok" data-create-party="${esc(label)}">${PLUS} ${esc(label)}</button>`}</div>`;
+    const loading = state === "loading";
+    return `<div class="ragic-head"><div class="ragic-title"><h2>${title}</h2>${statusPill(state)}</div>${found || loading ? "" : `<button type="button" class="create-btn btn-ok" data-create-party="${esc(label)}">${PLUS} ${esc(label)}</button>`}</div>`;
   }
   function ensureContactRows() {
     for (const field of CONTACT_FIELDS) {
@@ -187,10 +189,11 @@
     const action = $("jobAction");
     const out = $("out");
     if (!action || !out) return;
+    const looking = companyState === "loading" || contactState === "loading";
     const ready = (companyState === "found" || companyState === "created") && (contactState === "found" || contactState === "created");
     action.innerHTML = !result ? "" : jobCreated
       ? `<span class="rstatus found">${CHECK} Job created in Ragic${edited.size ? ` (${edited.size} edited)` : ""}</span>${jobUrl ? ` <a class="ragic-link job-link" href="${esc(jobUrl)}" target="_blank" rel="noopener noreferrer">${esc(jobUrl)}</a>` : ""}`
-      : `<button type="button" id="createJob" class="create-btn ${ready ? "btn-ok" : "btn-missing"}">${SEND} Create job in Ragic</button>`;
+      : `${looking ? `<span class="rstatus loading"><span class="spin" aria-hidden="true"></span>Looking up company in Ragic</span>` : ""}<button type="button" id="createJob" class="create-btn ${ready ? "btn-ok" : "btn-missing"}">${SEND} Create job in Ragic</button>`;
     if (!result) {
       out.innerHTML = ragicNote ? `<div class="err">${esc(ragicNote)}</div>` : "";
       wire();
@@ -266,8 +269,8 @@
     if (field === "Order Type") contractOpen = /contract/i.test(next);
     if (LOOKUP_FIELDS.has(field)) {
       companyMatch = null;
-      companyState = "not_found";
-      contactState = "not_found";
+      companyState = "loading";
+      contactState = "loading";
       ragicNote = "";
       paint();
       lookupCompany();
@@ -320,8 +323,8 @@
     editing = null;
     jobCreated = false;
     jobUrl = "";
-    companyState = "not_found";
-    contactState = "not_found";
+    companyState = "loading";
+    contactState = "loading";
     contractOpen = /contract/i.test(data.order_type || "");
     ragicNote = "";
     companyMatch = null;
@@ -331,6 +334,8 @@
 
   async function lookupCompany() {
     const gen = ++lookupGen;
+    companyState = "loading";
+    contactState = "loading";
     try {
       const res = await fetch("/ragic/company", {
         method: "POST",
@@ -344,6 +349,8 @@
       const data = await res.json().catch(() => ({}));
       if (gen !== lookupGen || !result) return;
       if (!res.ok) {
+        companyState = "not_found";
+        contactState = "not_found";
         ragicNote = data.error || "The company lookup did not finish.";
         paint();
         return;
@@ -363,6 +370,8 @@
       paint();
     } catch (e) {
       if (gen !== lookupGen || !result) return;
+      companyState = "not_found";
+      contactState = "not_found";
       ragicNote = e.message;
       paint();
     }
